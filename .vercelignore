@@ -1,0 +1,6 @@
+.env
+.env.*
+test
+HANDOFF.md
+README.md
+.gitignore

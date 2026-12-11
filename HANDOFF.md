@@ -36,7 +36,10 @@ Model calls go through `callModel` → `callOnce`. Anthropic: `POST /v1/messages
 - **Live failure seen:** writing a group failed with "The answer was cut off at the token limit" when the generate call was capped at 6,000 output tokens.
 - **Fix applied, NOT yet verified live:** budgets raised (generate 16,000, solve 6,000, gate 4,000, review 4,000, tutor 3,000) and one automatic retry at double the budget, capped at 32,000. After this change only a syntax check was run.
 
-## First job: test against the live API
+## Live test, 11 December 2026
+The relay harness is `test/live.mjs` (`cd test && npm install && node live.mjs [model-id]`). It reads the key from `.env` and keeps it out of the page. On `claude-haiku-5-5` the full flow passed with grounding on and off. `web_fetch_20260318` was accepted. A grounded group used about 70,000 input tokens (about 50,000 read from cache) and about 10,000 output tokens. The 400 fallback, `pause_turn`, and the `max_tokens` retry did not occur, so they are not verified.
+
+## First job (done, kept for reference): test against the live API
 The owner created a key for this. In the cloud session the variable never arrived; locally, export it yourself:
 
     export CERT_PRACTICE_ANTHROPIC_API_KEY=...
@@ -69,6 +72,7 @@ Check, in this order:
 - **Answer-key correctness comes first.** A wrong key is worse than no question. Keep the blind second pass, the flag button and the model gate. Any prompt change should be checked against `GOLDEN`.
 - **Code schedules, the model judges.** Do not hand scheduling to the model.
 - **The tutor never sees the key before lock-in.**
+- **Never lose learner data.** Progress lives in the browser of the learner: IndexedDB `exam-coach` and localStorage `exam-coach.settings.v1`. Browser storage belongs to one origin, so always deploy to the same production URL. Do not rename the database, the stores, or the settings key. To change the data shape, raise the version and migrate the old data in code. Do not delete or recreate a store, and do not discard settings that have an older `v`.
 - **The key:** memory by default, never in exports, never in logs. The page ships a strict CSP and loads no third-party scripts; keep it that way.
 
 ## Exam facts the app encodes (guide v1.1)

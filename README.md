@@ -17,5 +17,9 @@ Serve the folder over HTTPS (GitHub Pages works) or locally: `python3 -m http.se
 ## Updating
 Everything exam-specific is in `CONFIG` and `DOMAINS` near the top of the script: guide URL, weights, skills, doc URLs.
 
-## Not yet tested against a live provider
-The flow was tested end to end against a stand-in API. The web fetch tool version string and OpenCode's browser access are the two things to check first with a real key.
+## Testing
+`test/live.mjs` runs the real page against the live Anthropic API through a relay that keeps the key out of the page. See `HANDOFF.md`.
+OpenCode's browser access is not tested.
+
+## Your data
+Progress is stored in this browser only, for this site address. Use Export for a backup before you clear site data or change browser.

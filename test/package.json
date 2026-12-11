@@ -1,0 +1,6 @@
+{
+  "name": "exam-coach-live-test",
+  "private": true,
+  "type": "module",
+  "devDependencies": { "playwright-core": "^1.50.0" }
+}

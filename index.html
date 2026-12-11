@@ -708,12 +708,16 @@ function two(n) { return (n < 10 ? '0' : '') + n; }
 function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
 function sameSet(a, b) { if (a.length !== b.length) return false; var x = a.slice().sort(), y = b.slice().sort(); for (var i = 0; i < x.length; i++) if (x[i] !== y[i]) return false; return true; }
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
-function parseJson(text) {
-  var t = String(text || ''), a = t.search(/[\[{]/);
+// Find the JSON object in a model reply. The reply can have prose or a code fence around it, and that
+// prose can contain brackets, so try each "{" in turn. `key` names a property the object must have.
+function parseJson(text, key) {
+  var t = String(text || ''), b = t.lastIndexOf('}'), a = t.indexOf('{'), tries = 0;
   if (a === -1) throw new Error('The model did not return JSON.');
-  var open = t.charAt(a), close = open === '{' ? '}' : ']', b = t.lastIndexOf(close);
   if (b <= a) throw new Error('The model returned incomplete JSON.');
-  return JSON.parse(t.slice(a, b + 1));
+  for (; a !== -1 && a < b && tries < 200; a = t.indexOf('{', a + 1), tries++) {
+    try { var j = JSON.parse(t.slice(a, b + 1)); if (j && typeof j === 'object' && (!key || Object.prototype.hasOwnProperty.call(j, key))) return j; } catch (e) {}
+  }
+  throw new Error('The model returned JSON that could not be read.');
 }
 
 /* ===================== storage ===================== */
@@ -728,7 +732,11 @@ function openDb() {
   return new Promise(function (resolve) {
     try {
       var req = indexedDB.open('exam-coach', 1);
-      req.onupgradeneeded = function () { var d = req.result; d.createObjectStore('items', { keyPath: 'id' }); d.createObjectStore('attempts', { keyPath: 'id' }); d.createObjectStore('kv', { keyPath: 'k' }); };
+      // Learner data lives in this database. A later version must add or migrate stores, and must never delete or recreate one.
+      req.onupgradeneeded = function () {
+        var d = req.result, keys = { items: 'id', attempts: 'id', kv: 'k' };
+        Object.keys(keys).forEach(function (n) { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, { keyPath: keys[n] }); });
+      };
       req.onsuccess = function () { db = req.result; resolve(); };
       req.onerror = function () { resolve(); };
     } catch (e) { resolve(); }
@@ -775,7 +783,22 @@ function listModels() {
     return ((d && d.data) || []).map(function (m) { return m.id; }).filter(Boolean).sort();
   });
 }
-function addUsage(inTok, outTok) { var u = kvGet('usage', { calls: 0, inTok: 0, outTok: 0 }); u.calls += 1; u.inTok += inTok || 0; u.outTok += outTok || 0; kvSet('usage', u); }
+// For Anthropic, input_tokens is only the uncached part. The prompt total is input + cache write + cache read.
+function addUsage(inTok, outTok, cacheRead, cacheWrite, fetches) {
+  var u = kvGet('usage', { calls: 0, inTok: 0, outTok: 0 });
+  u.calls += 1; u.inTok += (inTok || 0) + (cacheRead || 0) + (cacheWrite || 0); u.outTok += outTok || 0;
+  u.cacheRead = (u.cacheRead || 0) + (cacheRead || 0); u.cacheWrite = (u.cacheWrite || 0) + (cacheWrite || 0); u.fetches = (u.fetches || 0) + (fetches || 0);
+  kvSet('usage', u);
+}
+function normUrl(u) { return String(u || '').trim().replace(/[#?].*$/, '').replace(/\.md$/, '').replace(/\/+$/, '').toLowerCase(); }
+// Collect the URLs of successful fetches from a response, at any depth (a fetch can be nested in a code execution result).
+function fetchedUrls(node, out) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { node.forEach(function (n) { fetchedUrls(n, out); }); return out; }
+  if (node.type === 'web_fetch_result' && typeof node.url === 'string') { out[normUrl(node.url)] = true; return out; }   // do not walk the document body
+  if (node.content && typeof node.content === 'object') fetchedUrls(node.content, out);
+  return out;
+}
 
 // One model call. `task` labels the call; `urls` turns on grounded fetch where the provider supports it.
 function callModel(opt) {
@@ -786,6 +809,8 @@ function callModel(opt) {
     return callOnce(again);
   });
 }
+var FETCH_TOOLS = ['web_fetch_20260318', 'web_fetch_20250910'];   // newest first; older models take only the basic one
+var fetchVersion = {};   // model -> index of the version that model accepted
 function cutOff() { var e = new Error('The answer was cut off at the token limit, even after a retry with double the budget. Try a model with a larger output limit, or turn off grounding in Key and model.'); e.cutOff = true; return e; }
 function callOnce(opt) {
   if (settings.provider !== 'anthropic') {
@@ -799,21 +824,40 @@ function callOnce(opt) {
   }
   var grounded = !!(opt.urls && opt.urls.length && settings.ground);
   var body = { model: settings.model, max_tokens: opt.maxTokens || 2000,
-    system: [{ type: 'text', text: opt.system, cache_control: { type: 'ephemeral' } }],
+    system: [{ type: 'text', text: opt.system }],
     messages: [{ role: 'user', content: opt.user }] };
-  if (grounded) body.tools = [{ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 3, allowed_domains: CONFIG.fetchDomains, citations: { enabled: true } }];
+  var ver = fetchVersion[settings.model] || 0, fetched = {};
+  function tool() {
+    return { type: FETCH_TOOLS[ver], name: 'web_fetch', max_uses: Math.min(opt.urls.length, 5), allowed_domains: CONFIG.fetchDomains, max_content_tokens: 25000 };
+  }
+  if (grounded) {
+    body.tools = [tool()];
+    // The server runs several model steps in one grounded request, and a paused turn is sent back whole.
+    // Automatic caching lets each later step read the fetched pages from cache. Other calls are too short to cache.
+    body.cache_control = { type: 'ephemeral' };
+  }
   var turns = 0;
   function send() {
     return http('POST', baseUrl() + '/messages', body).then(function (d) {
-      addUsage(d.usage && d.usage.input_tokens, d.usage && d.usage.output_tokens);
+      var u = d.usage || {};
+      addUsage(u.input_tokens, u.output_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.server_tool_use && u.server_tool_use.web_fetch_requests);
+      fetchedUrls(d.content, fetched);
+      if (grounded) fetchVersion[settings.model] = ver;
       if (d.stop_reason === 'pause_turn' && turns < 3) { turns += 1; body.messages.push({ role: 'assistant', content: d.content }); return send(); }
       if (d.stop_reason === 'max_tokens') throw cutOff();
       if (d.stop_reason === 'refusal') throw new Error('The model declined this request.');
-      var text = (d.content || []).filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('');
-      return { text: text, grounded: grounded };
+      // The answer is the text after the last tool block. Text before it is the model saying what it will fetch.
+      var blocks = d.content || [], last = -1;
+      blocks.forEach(function (b, i) { if (b.type !== 'text' && b.type !== 'thinking' && b.type !== 'redacted_thinking') last = i; });
+      var text = blocks.slice(last + 1).filter(function (b) { return b.type === 'text'; }).map(function (b) { return b.text; }).join('');
+      return { text: text, grounded: grounded, fetched: Object.keys(fetched) };
     }, function (err) {
-      // If the fetch tool is refused for this key or model, write the group without it and say so on each item.
-      if (grounded && err.status === 400) { grounded = false; delete body.tools; return send(); }
+      // Only a 400 that names the fetch tool changes the tool: first to the basic version, then to no tool.
+      // The reason is kept and shown on the plan screen. Any other 400 is a real fault and is reported.
+      if (grounded && err.status === 400 && /web[_ ]fetch|tools?\b/i.test(err.message)) {
+        if (ver < FETCH_TOOLS.length - 1) { ver += 1; body.tools = [tool()]; return send(); }
+        grounded = false; delete body.tools; delete body.cache_control; kvSet('groundNote', err.message.slice(0, 200)); return send();
+      }
       throw err;
     });
   }
@@ -833,7 +877,7 @@ function generatePrompt(skill, count) {
   var seen = Object.keys(mem.items).map(function (k) { return mem.items[k]; }).filter(function (it) { return it.skillId === skill.id; }).slice(-12).map(function (it) { return '- ' + it.stem.slice(0, 110); });
   var urls = [CONFIG.guideUrl].concat(CONFIG.docs[skill.d] || []);
   return { task: 'generate', maxTokens: 16000, urls: urls,
-    system: RULES + ' TASK: generate. Write scenario-based multiple-choice questions in the style of a proctored certification exam: a short realistic situation (at most 60 words), then four options of similar length and tone (at most 25 words each). Exactly one option is best, unless "pick" is 2, in which case exactly two are. Distractors must be plausible mistakes a working developer makes, never jokes, never "all of the above". Test judgment and diagnosis, not trivia or recall of prices and limits. The rationale explains in at most 45 words why the key is right and the nearest distractor is wrong. Reply with JSON only: {"items":[{"stem":"","opts":["","","",""],"ok":[0],"pick":1,"why":"","source":"URL of the page that supports the key"}]}. Put code identifiers in backticks.',
+    system: RULES + ' TASK: generate. Write scenario-based multiple-choice questions in the style of a proctored certification exam: a short realistic situation (at most 60 words), then four options of similar length and tone (at most 25 words each). Exactly one option is best, unless "pick" is 2, in which case exactly two are. Distractors must be plausible mistakes a working developer makes, never jokes, never "all of the above". Test judgment and diagnosis, not trivia or recall of prices and limits. The rationale explains in at most 45 words why the key is right and the nearest distractor is wrong. Reply with JSON only: {"items":[{"stem":"","opts":["","","",""],"ok":[0],"pick":1,"why":"","source":"URL of the page that supports the key; it must be one of the official sources listed by the user, and one you read if you can fetch pages"}]}. Reply with the JSON object and nothing else: no introduction and no code fence. Put code identifiers in backticks.',
     user: 'Domain: ' + dom.name + ' (' + dom.w + '% of the exam)\nSkill: ' + skill.name + '\nWrite ' + count + ' questions on this skill, each with a different scenario. Make about one in five a choose-two question.\n' +
       (st.note ? 'What this learner got wrong last time (aim at it without repeating old scenarios): ' + st.note + '\n' : '') +
       (seen.length ? 'Scenarios already used, do not repeat them:\n' + seen.join('\n') + '\n' : '') +
@@ -881,7 +925,7 @@ function applyAttempt(a) {
 
 /* ===================== pipeline: write, check, store ===================== */
 var writing = {};   // skillId -> promise, so a group is never written twice at once
-function cleanItem(raw, skill, grounded) {
+function cleanItem(raw, skill, fetched) {
   if (!raw || typeof raw.stem !== 'string' || !Array.isArray(raw.opts) || raw.opts.length !== 4 || !Array.isArray(raw.ok)) return null;
   var ok = raw.ok.map(Number).filter(function (i) { return i >= 0 && i < 4; });
   var pick = ok.length === 2 ? 2 : 1;
@@ -889,19 +933,19 @@ function cleanItem(raw, skill, grounded) {
   if (/all of the above|none of the above/i.test(raw.opts.join(' '))) return null;
   var src = typeof raw.source === 'string' && /^https:\/\//.test(raw.source) ? raw.source : '';
   return { id: uid(), skillId: skill.id, d: skill.d, stem: raw.stem.trim(), opts: raw.opts.map(function (o) { return o.trim(); }), ok: ok, pick: pick,
-    why: String(raw.why || '').trim(), source: src, grounded: grounded && !!src, status: 'ready', created: Date.now(), model: settings.model };
+    why: String(raw.why || '').trim(), source: src, grounded: !!src && fetched.indexOf(normUrl(src)) !== -1, status: 'ready', created: Date.now(), model: settings.model };
 }
 function writeGroup(skill, onStep) {
   if (writing[skill.id]) return writing[skill.id];
   var step = onStep || function () {};
   step('Writing questions on ' + skill.name + '…');
   var p = callModel(generatePrompt(skill, CONFIG.groupSize + 2)).then(function (r) {
-    var items = ((parseJson(r.text).items) || []).map(function (raw) { return cleanItem(raw, skill, r.grounded); }).filter(Boolean);
+    var items = ((parseJson(r.text, 'items').items) || []).map(function (raw) { return cleanItem(raw, skill, r.fetched || []); }).filter(Boolean);
     if (!items.length) throw new Error('The model returned no usable questions.');
     items.forEach(function (it) { it.view = shuffle([0, 1, 2, 3]); });
     step('Checking ' + items.length + ' draft questions with a blind second pass…');
     return callModel(solvePrompt(items)).then(function (s) {
-      var ans = (parseJson(s.text).answers) || [], kept = [];
+      var ans = (parseJson(s.text, 'answers').answers) || [], kept = [];
       items.forEach(function (it, n) {
         var a = ans[n]; if (!a || a.sound === false || !Array.isArray(a.choose)) return;
         var chosen = a.choose.map(function (i) { return it.view[Number(i)]; });
@@ -956,7 +1000,7 @@ function runGate() {
   note('setup-msg', 'Asking ' + settings.model + ' the 16 hand-checked questions. It must get ' + CONFIG.gatePass + ' right before it may write yours.');
   var qs = shuffle(GOLDEN.slice()).map(function (q) { var view = shuffle(q.opts.map(function (_, i) { return i; })); return { stem: q.stem, pick: q.pick || 1, opts: view.map(function (i) { return q.opts[i]; }), ok: q.ok.map(function (i) { return view.indexOf(i); }) }; });
   callModel(gatePrompt(qs)).then(function (r) {
-    var ans = parseJson(r.text).answers || [], right = 0;
+    var ans = parseJson(r.text, 'answers').answers || [], right = 0;
     qs.forEach(function (q, n) { if (Array.isArray(ans[n]) && sameSet(ans[n].map(Number), q.ok)) right += 1; });
     settings.gate = { model: settings.model, provider: settings.provider, score: right, at: Date.now() }; saveSettings();
     if (right >= CONFIG.gatePass) { renderHome(); show('home'); prefetch(); }
@@ -987,7 +1031,8 @@ function renderHome() {
     return '<div class="skill"><span>' + esc(s.name) + (k.verdict ? '<span class="tag ' + k.verdict + '">' + k.verdict + '</span>' : '') + '</span><b>' + (k.seen ? Math.round(k.m * 100) : '–') + '</b></div>';
   }).join('');
   var u = kvGet('usage', { calls: 0, inTok: 0, outTok: 0 }), g = settings.gate || {};
-  $('home-usage').textContent = 'Model ' + settings.model + (g.score ? ' passed the check with ' + g.score + ' of 16' : '') + '. ' + u.calls + ' calls, ' + (u.inTok + u.outTok).toLocaleString() + ' tokens so far. ' +
+  $('home-usage').textContent = 'Model ' + settings.model + (g.score ? ' passed the check with ' + g.score + ' of 16' : '') + '. ' + u.calls + ' calls, ' + (u.inTok + u.outTok).toLocaleString() + ' tokens so far' + (u.cacheRead ? ', ' + u.cacheRead.toLocaleString() + ' of them read from cache' : '') + (u.fetches ? ', ' + u.fetches + ' pages fetched' : '') + '. ' +
+    (settings.ground && settings.provider === 'anthropic' && kvGet('groundNote', '') ? 'Grounding is off because the provider refused the fetch tool: ' + kvGet('groundNote', '') + ' ' : '') +
     kvGet('dropped', 0) + ' draft questions rejected by the second pass. ' + st.guesses + ' guesses and ' + st.assisted + ' assisted answers on record. Mastery runs 0 to 100.';
 }
 function startGroup() {
@@ -1023,7 +1068,7 @@ function renderQ() {
     $('q-why').className = 'why' + (L.ok ? '' : ' miss');
     $('q-verdict').textContent = (L.ok ? 'Right' : 'Missed') + (L.sure ? '' : ' · guess') + (L.assisted ? ' · assisted' : '') + ' · ' + clock(L.secs) + (L.secs > CONFIG.pace ? ' · over pace' : '');
     $('q-why-text').innerHTML = fmt(it.why); $('q-skill').textContent = 'Skill: ' + skillById[it.skillId].name;
-    $('q-src').innerHTML = it.source ? 'Source: <a href="' + esc(it.source) + '" target="_blank" rel="noopener noreferrer">' + esc(it.source.replace(/^https:\/\//, '')) + '</a>' : 'No source attached. Treat this one with more caution.';
+    $('q-src').innerHTML = it.source ? (it.grounded ? 'Source, read by the model: ' : 'Source, named by the model but not read by it. Check it yourself: ') + '<a href="' + esc(it.source) + '" target="_blank" rel="noopener noreferrer">' + esc(it.source.replace(/^https:\/\//, '')) + '</a>' : 'No source attached. Treat this one with more caution.';
   }
   $('lock-row').hidden = !!L; $('btn-next').hidden = !L; $('btn-flag').hidden = !L || !!L.flagged;
   $('btn-sure').disabled = $('btn-guess').disabled = sel.length !== it.pick;
@@ -1083,7 +1128,7 @@ function finishGroup() {
     var sure = res.filter(function (r) { return r.ok && r.sure && !r.assisted; }).length;
     return { verdict: res.length && sure === res.length ? 'retire' : (right >= res.length - 1 ? 'recall' : 'reinforce'), diagnosis: 'The coach could not review this group, so the plan is set from your score alone.', note: '' };
   };
-  callModel(reviewPrompt(skill, rows)).then(function (r) { var j = parseJson(r.text); if (['reinforce', 'recall', 'retire'].indexOf(j.verdict) === -1) j.verdict = fallback().verdict; return j; }, fallback).catch(fallback).then(function (j) {
+  callModel(reviewPrompt(skill, rows)).then(function (r) { var j = parseJson(r.text, 'verdict'); if (['reinforce', 'recall', 'retire'].indexOf(j.verdict) === -1) j.verdict = fallback().verdict; return j; }, fallback).catch(fallback).then(function (j) {
     var mm = mastery(), s2 = skillState(skill.id); s2.verdict = j.verdict; s2.note = String(j.note || '').slice(0, 300); mm[skill.id] = s2; kvSet('mastery', mm);
     note('rv-diag', String(j.diagnosis || ''), j.verdict === 'retire' ? 'good' : (j.verdict === 'reinforce' ? 'bad' : ''));
     $('rv-plan').textContent = { reinforce: 'Reinforce. New scenarios on this skill come back soon, aimed at what you missed.', recall: 'Recall. It returns after a few other groups, to check it has stuck.', retire: 'Retire. It drops to an occasional check so the time goes to weaker skills.' }[j.verdict];
