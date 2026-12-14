@@ -390,8 +390,32 @@ code {
 .skill { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: calc(15.5px * var(--scale)); }
 .skill:last-child { border-bottom: 0; }
 .skill b { font-family: var(--font-display); font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.chat { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--surface); }
-.chat-log { display: flex; flex-direction: column; gap: 8px; }
+/* The coach chat is a sheet that slides up from the bottom, so the question stays in place behind it. */
+.sheet-back { position: fixed; inset: 0; z-index: 29; background: rgba(0, 0, 0, .42); opacity: 0; visibility: hidden; }
+.sheet-back.open { opacity: 1; visibility: visible; }
+.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; margin: 0 auto; max-width: 560px; max-height: 82vh;
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 8px max(16px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  background: var(--surface); border: 1px solid var(--line); border-bottom: 0; border-radius: 16px 16px 0 0;
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, .22); transform: translateY(105%); visibility: hidden;
+}
+.sheet.open { transform: none; visibility: visible; }
+.sheet::before { content: ""; align-self: center; flex: none; width: 44px; height: 5px; border-radius: 3px; background: var(--line); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; }
+.sheet-head h2 { margin: 0; }
+.sheet-head .btn { width: auto; min-height: 40px; padding: 0 14px; }
+.sheet .field, .sheet > .btn { flex: none; }
+.sheet > .btn { min-height: 52px; font-size: 20px; }
+.chat-log { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.chat-log:empty { display: none; }
+.chat-log .wait { color: var(--muted); font-style: italic; }
+@media (prefers-reduced-motion: no-preference) {
+  .sheet { transition: transform .22s ease, visibility 0s linear .22s; }
+  .sheet.open { transition: transform .22s ease, visibility 0s; }
+  .sheet-back { transition: opacity .22s ease, visibility 0s linear .22s; }
+  .sheet-back.open { transition: opacity .22s ease, visibility 0s; }
+}
 .chat-log p { margin: 0; font-size: calc(16px * var(--scale)); line-height: 1.4; white-space: pre-wrap; }
 .chat-log .me { color: var(--muted); }
 .chat-log .me::before { content: "You  "; font-family: var(--font-display); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; font-size: 13px; }
@@ -400,7 +424,9 @@ code {
 .btn.sure { background: var(--iron); }
 .btn.guess { background: transparent; color: var(--iron); }
 .btn.guess[disabled] { color: var(--muted); }
-#ask-float { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(110px + env(safe-area-inset-bottom, 0px)); z-index: 20; width: auto; min-height: 44px; padding: 0 18px; font-size: 18px; background: var(--blue); border-color: var(--blue); }
+/* A round icon that sits next to the end of the selected text. Script sets left and top. */
+#ask-float { position: fixed; z-index: 20; display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; background: var(--blue); border-color: var(--blue); box-shadow: 0 2px 10px rgba(0, 0, 0, .3); }
+#ask-float svg { width: 24px; height: 24px; }
 .src { font-size: calc(14px * var(--scale)); color: var(--muted); margin-top: 8px; word-break: break-word; }
 .src a { color: var(--blue); }
 </style>
@@ -474,17 +500,19 @@ code {
     <div class="why" id="q-why" hidden aria-live="polite">
       <p class="why-k" id="q-verdict"></p><p id="q-why-text"></p><p class="why-skill" id="q-skill"></p><p class="src" id="q-src"></p>
     </div>
-    <div class="chat" id="chat" hidden>
-      <div class="chat-log" id="chat-log"></div>
-      <div class="field"><label for="chat-in" id="chat-label">Ask the coach to clarify</label><textarea id="chat-in" placeholder="What is unclear?"></textarea></div>
-      <div class="aside-row"><button class="btn quiet" type="button" id="btn-chat-send">Send</button></div>
-    </div>
     <div class="aside-row">
       <button class="btn quiet" type="button" id="btn-chat">Clarify</button>
       <button class="btn quiet" type="button" id="btn-flag" hidden>This question is wrong</button>
       <button class="btn quiet" type="button" id="btn-stop">Stop for today</button>
     </div>
-    <button class="btn" type="button" id="ask-float" hidden>Ask about this</button>
+    <button class="btn" type="button" id="ask-float" hidden aria-label="Ask the coach about the selected text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.6-5A8.5 8.5 0 1 1 21 11.5z"/><path d="M9.8 9.6a2.3 2.3 0 1 1 3.3 2.1c-.6.3-1 .8-1 1.5"/><path d="M12.1 16h.01"/></svg></button>
+    <div class="sheet-back" id="chat-back"></div>
+    <div class="sheet" id="chat" role="dialog" aria-modal="true" aria-labelledby="chat-label" aria-hidden="true">
+      <div class="sheet-head"><h2 id="chat-label">Ask the coach</h2><button class="btn quiet" type="button" id="btn-chat-close">Close</button></div>
+      <div class="chat-log" id="chat-log" aria-live="polite"></div>
+      <div class="field"><textarea id="chat-in" aria-labelledby="chat-label" placeholder="What is unclear?"></textarea></div>
+      <button class="btn" type="button" id="btn-chat-send">Send</button>
+    </div>
     <div class="dock">
       <div class="two" id="lock-row">
         <button class="btn sure" type="button" id="btn-sure" disabled>Sure</button>
@@ -971,10 +999,38 @@ var view = 'setup', run = null, wake = null;
 function show(name) {
   view = name;
   ['setup', 'home', 'quiz', 'review', 'busy'].forEach(function (v) { $('view-' + v).hidden = v !== name; });
-  $('ask-float').hidden = true;
+  $('ask-float').hidden = true; setSheet(false);
   try { window.scrollTo(0, 0); } catch (e) {}
   if (name === 'quiz') { try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { wake = w; }).catch(function () {}); } catch (e) {} }
   else { try { if (wake) wake.release().catch(function () {}); } catch (e) {} wake = null; }
+}
+// The chat sheet. On a phone the keyboard covers the bottom of the page, so keep the sheet above it.
+function fitSheet() {
+  var vv = window.visualViewport, el = $('chat'); if (!vv) return;
+  el.style.bottom = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) + 'px';
+  el.style.maxHeight = Math.round(vv.height * 0.82) + 'px';
+}
+var sheetOpenedAt = 0;
+function setSheet(open) {
+  if (open && !$('chat').classList.contains('open')) sheetOpenedAt = Date.now();
+  $('chat').classList.toggle('open', !!open); $('chat-back').classList.toggle('open', !!open);
+  $('chat').setAttribute('aria-hidden', open ? 'false' : 'true');
+  if (open) { fitSheet(); $('ask-float').hidden = true; }
+}
+function closeChat() { if (!run || !run.chatOpen) return; run.chatOpen = false; renderQ(); try { $('btn-chat').focus(); } catch (e) {} }
+// Put the ask icon next to the end of the selected text: to the right of the last line, or under it at the screen edge.
+function placeAsk() {
+  var btn = $('ask-float');
+  if (view !== 'quiz' || !run || run.chatOpen) { btn.hidden = true; return; }
+  var s = window.getSelection && window.getSelection(), t = s ? String(s).trim() : '';
+  var inside = s && s.rangeCount && s.anchorNode && $('q-card').contains(s.anchorNode), r = null;
+  if (t.length > 2 && inside) { var rects = s.getRangeAt(0).getClientRects(); for (var i = rects.length - 1; i >= 0 && !r; i--) if (rects[i].width > 0) r = rects[i]; }
+  if (!r) { btn.hidden = true; return; }
+  var size = 44, gap = 8, w = window.innerWidth, h = window.innerHeight;
+  var x = r.right + gap, y = r.top + r.height / 2 - size / 2;
+  if (x + size > w - 4) { x = Math.min(r.right - size / 2, w - size - 4); y = r.bottom + gap; }
+  btn.style.left = Math.max(4, Math.round(x)) + 'px'; btn.style.top = Math.max(4, Math.min(Math.round(y), h - size - 4)) + 'px';
+  btn.setAttribute('data-q', t.slice(0, 300)); btn.hidden = false;
 }
 function note(id, text, kind) { var el = $(id); el.hidden = !text; el.className = 'msg' + (kind ? ' ' + kind : ''); el.textContent = text || ''; }
 function applySize() { $('app').setAttribute('data-size', settings.size === 'l' ? 'l' : 'm'); $('btn-size').textContent = settings.size === 'l' ? 'Text: large' : 'Text: regular'; }
@@ -1073,9 +1129,10 @@ function renderQ() {
   $('lock-row').hidden = !!L; $('btn-next').hidden = !L; $('btn-flag').hidden = !L || !!L.flagged;
   $('btn-sure').disabled = $('btn-guess').disabled = sel.length !== it.pick;
   $('btn-next').textContent = run.idx === n - 1 ? 'Finish the group' : 'Next lap';
-  $('btn-chat').textContent = L ? 'Discuss' : 'Clarify'; $('chat-label').textContent = L ? 'Discuss this question' : 'Ask the coach to clarify';
-  $('chat').hidden = !run.chatOpen;
-  $('chat-log').innerHTML = run.chat.map(function (h) { return '<p class="' + (h.me ? 'me' : 'ai') + '">' + esc(h.text) + '</p>'; }).join('');
+  $('btn-chat').textContent = L ? 'Discuss' : 'Clarify'; $('chat-label').textContent = L ? 'Discuss' : 'Ask the coach';
+  setSheet(run.chatOpen);
+  $('chat-log').innerHTML = run.chat.map(function (h) { return '<p class="' + (h.me ? 'me' : 'ai') + '">' + esc(h.text) + '</p>'; }).join('') + (run.chatBusy ? '<p class="wait">The coach is writing…</p>' : '');
+  $('chat-log').scrollTop = $('chat-log').scrollHeight;
   tick();
 }
 function tick() { if (!run) return; var s = run.locked ? run.locked.secs : run.secs; $('ro-clock').textContent = clock(s); $('ro-clock-box').className = 'ro' + (s > CONFIG.pace ? ' over' : ''); $('ro-total').textContent = clock(run.results.reduce(function (t, r) { return t + r.secs; }, 0) + (run.locked ? 0 : run.secs)); }
@@ -1094,7 +1151,7 @@ function lock(sure) {
 function nextLap() {
   if (!run.locked) return;
   if (run.idx === run.items.length - 1) return finishGroup();
-  run.idx += 1; run.sel = []; run.secs = 0; run.locked = null; run.chat = []; run.assisted = false; run.chatOpen = false;
+  run.idx += 1; run.sel = []; run.secs = 0; run.locked = null; run.chat = []; run.assisted = false; run.chatOpen = false; run.chatBusy = false;
   renderQ(); try { window.scrollTo(0, 0); } catch (e) {}
 }
 function flag() {
@@ -1105,11 +1162,12 @@ function flag() {
 function sendChat() {
   var box = $('chat-in'), q = box.value.trim(); if (!q) return;
   var it = cur(), locked = !!run.locked, history = run.chat.slice();
-  run.chat.push({ me: true, text: q }); if (!locked) run.assisted = true; box.value = ''; renderQ();
+  var mine = run;
+  run.chat.push({ me: true, text: q }); if (!locked) run.assisted = true; box.value = ''; run.chatBusy = true; renderQ();
   var btn = $('btn-chat-send'); btn.disabled = true;
-  callModel(tutorPrompt(it, run.order[it.id], history, q, locked)).then(function (r) { run.chat.push({ me: false, text: r.text.trim() || 'No reply.' }); })
-    .catch(function (e) { run.chat.push({ me: false, text: 'The coach could not answer: ' + e.message }); })
-    .then(function () { btn.disabled = false; if (view === 'quiz') renderQ(); });
+  callModel(tutorPrompt(it, run.order[it.id], history, q, locked)).then(function (r) { mine.chat.push({ me: false, text: r.text.trim() || 'No reply.' }); })
+    .catch(function (e) { mine.chat.push({ me: false, text: 'The coach could not answer: ' + e.message }); })
+    .then(function () { mine.chatBusy = false; btn.disabled = false; if (view === 'quiz' && run === mine) renderQ(); });
 }
 
 /* ----- review after each group ----- */
@@ -1161,15 +1219,21 @@ $('btn-flag').addEventListener('click', flag);
 $('btn-stop').addEventListener('click', function () { run = null; renderHome(); show('home'); });
 $('btn-chat').addEventListener('click', function () { run.chatOpen = !run.chatOpen; renderQ(); if (run.chatOpen) { try { $('chat-in').focus(); } catch (e) {} } });
 $('btn-chat-send').addEventListener('click', sendChat);
-document.addEventListener('selectionchange', function () {
-  if (view !== 'quiz') return; var s = window.getSelection && window.getSelection(), t = s ? String(s).trim() : '';
-  var inside = s && s.anchorNode && $('q-card').contains(s.anchorNode);
-  $('ask-float').hidden = !(t.length > 2 && inside); $('ask-float').setAttribute('data-q', t.slice(0, 300));
-});
-$('ask-float').addEventListener('click', function () {
-  var t = this.getAttribute('data-q') || ''; run.chatOpen = true; renderQ();
-  $('chat-in').value = 'About "' + t + '": '; this.hidden = true; try { window.getSelection().removeAllRanges(); $('chat-in').focus(); } catch (e) {}
-});
+$('btn-chat-close').addEventListener('click', closeChat);
+// A touch on the ask icon opens the sheet on pointerdown. The click of that same touch then lands on the backdrop, so ignore it.
+$('chat-back').addEventListener('click', function () { if (Date.now() - sheetOpenedAt > 500) closeChat(); });
+document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closeChat(); });
+if (window.visualViewport) { window.visualViewport.addEventListener('resize', function () { if (run && run.chatOpen) fitSheet(); placeAsk(); }); window.visualViewport.addEventListener('scroll', function () { if (run && run.chatOpen) fitSheet(); }); }
+document.addEventListener('selectionchange', placeAsk);
+window.addEventListener('scroll', placeAsk, { passive: true });
+function askSelected(ev) {
+  var b = $('ask-float'); if (b.hidden || !run) return;
+  if (ev) ev.preventDefault();          // keep the tap from clearing the selection before it is read
+  var t = b.getAttribute('data-q') || ''; run.chatOpen = true; renderQ();
+  $('chat-in').value = 'About "' + t + '": '; try { window.getSelection().removeAllRanges(); $('chat-in').focus(); } catch (e) {}
+}
+$('ask-float').addEventListener('pointerdown', askSelected);
+$('ask-float').addEventListener('click', askSelected);
 $('btn-export').addEventListener('click', function () {
   $('io-wrap').hidden = false; $('btn-io-apply').hidden = true;
   $('io-box').value = JSON.stringify({ app: 'exam-coach', v: 1, items: Object.keys(mem.items).map(function (k) { return mem.items[k]; }), attempts: mem.attempts, kv: mem.kv });

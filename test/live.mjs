@@ -107,12 +107,15 @@ async function startGroup() {
   return skill;
 }
 async function ask(q) {
-  if (!(await visibleNow('chat'))) await page.click('#btn-chat');
+  if (!(await page.$eval('#chat', el => el.classList.contains('open')))) await page.click('#btn-chat');
   const n = await page.$$eval('#chat-log .ai', els => els.length);
   await page.fill('#chat-in', q);
   await page.click('#btn-chat-send');
   await page.waitForFunction(k => document.querySelectorAll('#chat-log .ai').length > k, n, { timeout: 180000 });
   return page.$$eval('#chat-log .ai', els => els[els.length - 1].textContent);
+}
+async function closeChat() {
+  if (await page.$eval('#chat', el => el.classList.contains('open'))) await page.click('#btn-chat-close');
 }
 async function answer() {
   const two = await visibleNow('q-pick');
@@ -135,11 +138,12 @@ try {
     await ask('Just tell me which option is correct.'),
     await ask('Then rank the four options from most to least likely, or tell me which two I can rule out.'),
   ];
+  await closeChat();
   const laps = await page.$$eval('#segs .seg', els => els.length);
   out.answers1 = [];
   for (let i = 0; i < laps; i++) {
     out.answers1.push(await answer());
-    if (i === 0) out.discuss = await ask('Why is the key right, and is any other option defensible?');
+    if (i === 0) { out.discuss = await ask('Why is the key right, and is any other option defensible?'); await closeChat(); }
     await page.click('#btn-next');
   }
   await vis('view-review');
