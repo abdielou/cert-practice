@@ -1030,7 +1030,7 @@ function placeAsk() {
   var btn = $('ask-float');
   if (pressing || view !== 'quiz' || !run || run.chatOpen) { btn.hidden = true; return; }
   var s = window.getSelection && window.getSelection(), t = s ? String(s).trim() : '';
-  var inside = s && s.rangeCount && s.anchorNode && $('q-card').contains(s.anchorNode), r = null;
+  var inside = s && s.rangeCount && s.anchorNode && ($('q-card').contains(s.anchorNode) || $('q-why').contains(s.anchorNode)), r = null;   // the question, the options, and the explanation after an answer
   if (t.length > 2 && inside) { var rects = s.getRangeAt(0).getClientRects(); for (var i = rects.length - 1; i >= 0 && !r; i--) if (rects[i].width > 0) r = rects[i]; }
   if (!r) { btn.hidden = true; return; }
   var size = 44, gap = 8, w = window.innerWidth, h = window.innerHeight;

@@ -63,6 +63,13 @@ await page.screenshot({ path: path.join(outDir, 'shot-3-option.png') });
 await page.evaluate(() => getSelection().removeAllRanges());
 await page.tap('#q-opts .opt-l'); await page.tap('#btn-sure');
 res.verdict = await page.$eval('#q-verdict', el => el.textContent);
+// after the answer, text in the explanation can be selected and sent to the coach in discuss mode
+await page.evaluate(() => { const n = document.getElementById('q-why-text').firstChild; const r = document.createRange(); r.setStart(n, 0); r.setEnd(n, 9); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });
+await page.waitForTimeout(100);
+res.iconOnExplanation = await page.$eval('#ask-float', el => !el.hidden);
+await page.tap('#ask-float'); await page.waitForTimeout(350);
+res.explanationAsk = [await page.$eval('#chat-label', el => el.textContent), await page.inputValue('#chat-in')];
+await page.tap('#btn-chat-close'); await page.waitForTimeout(350);
 await page.tap('#btn-chat'); await page.waitForTimeout(350);
 res.discussLabel = await page.$eval('#chat-label', el => el.textContent);
 res.logKept = await page.$$eval('#chat-log p', els => els.length);
