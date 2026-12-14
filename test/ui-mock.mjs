@@ -53,7 +53,15 @@ res.sheet = await page.$eval('#chat', el => { const b = el.getBoundingClientRect
 await page.tap('#btn-chat-close'); await page.waitForTimeout(350);
 res.closed = await page.$eval('#chat', el => !el.classList.contains('open') && getComputedStyle(el).visibility === 'hidden');
 // options must be usable again, and the answer is marked assisted
-await page.tap('#q-opts .opt'); await page.tap('#btn-sure');
+// a tap on the option text must not pick it, and option text can be selected to ask about it
+await page.tap('#q-opts .opt-t');
+res.textTapDoesNotPick = await page.$eval('#btn-sure', el => el.disabled);
+await page.evaluate(() => { const n = document.querySelector('#q-opts .opt-t').firstChild; const r = document.createRange(); r.setStart(n, 0); r.setEnd(n, 12); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });
+await page.waitForTimeout(100);
+res.iconOnOptionText = await page.$eval('#ask-float', el => !el.hidden);
+await page.screenshot({ path: path.join(outDir, 'shot-3-option.png') });
+await page.evaluate(() => getSelection().removeAllRanges());
+await page.tap('#q-opts .opt-l'); await page.tap('#btn-sure');
 res.verdict = await page.$eval('#q-verdict', el => el.textContent);
 await page.tap('#btn-chat'); await page.waitForTimeout(350);
 res.discussLabel = await page.$eval('#chat-label', el => el.textContent);

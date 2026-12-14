@@ -119,7 +119,7 @@ async function closeChat() {
 }
 async function answer() {
   const two = await visibleNow('q-pick');
-  const opts = await page.$$('#q-opts .opt');
+  const opts = await page.$$('#q-opts .opt-l');
   await opts[0].click(); if (two) await opts[1].click();
   await page.click('#btn-sure');
   await vis('q-why');

@@ -215,47 +215,52 @@ code {
 }
 
 .opts { display: flex; flex-direction: column; gap: 10px; }
+/* An answer card. Only the letter strip on the left picks the answer, so the text can be selected to ask the coach about it. */
 .opt {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: stretch;
   width: 100%;
   min-height: 64px;
-  padding: 14px 14px 14px 12px;
   border: 2px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
   color: var(--iron);
-  font: inherit;
   font-size: calc(18px * var(--scale));
   line-height: 1.34;
   text-align: left;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
+  overflow: hidden;
 }
 .opt-l {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 6px;
+  width: 100%;
+  min-height: 60px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
   background: var(--track);
+  color: inherit;
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 21px;
+  font-size: 23px;
   line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
-.opt-t { min-width: 0; padding-top: 4px; }
-.opt[aria-pressed="true"] { border-color: var(--blue); background: var(--blue-wash); }
-.opt[aria-pressed="true"] .opt-l { background: var(--blue); color: var(--chalk); }
-.opt:focus-visible, .btn:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
-.opt[disabled] { cursor: default; opacity: 1; }
+.opt-l[disabled] { cursor: default; opacity: 1; }
+.opt-t { min-width: 0; padding: 14px 14px 14px 12px; align-self: center; user-select: text; -webkit-user-select: text; }
+.opt.is-sel { border-color: var(--blue); background: var(--blue-wash); }
+.opt.is-sel .opt-l { background: var(--blue); color: var(--chalk); }
+.btn:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.opt-l:focus-visible { outline: 3px solid var(--blue); outline-offset: -3px; }
 .opt.is-right { border-color: var(--green); background: var(--green-wash); }
 .opt.is-right .opt-l { background: var(--green); color: var(--chalk); }
 .opt.is-wrong { border-color: var(--red); background: var(--red-wash); }
 .opt.is-wrong .opt-l { background: var(--red); color: var(--chalk); }
 .opt.is-dim { color: var(--muted); background: transparent; border-style: dashed; }
+.opt.is-dim .opt-l { background: transparent; }
 .opt.is-unpicked { border-style: dashed; }
 
 .why {
@@ -359,7 +364,7 @@ code {
 @media (max-width: 380px) {
   h1 { font-size: 54px; }
   .ro-v { font-size: 26px; }
-  .opt { padding: 12px 12px 12px 10px; }
+  .opt { grid-template-columns: 46px minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -495,6 +500,7 @@ code {
       <p class="chip" id="q-domain"></p>
       <p class="stem" id="q-stem"></p>
       <p class="pick" id="q-pick" hidden>Choose two</p>
+      <p class="fine" id="q-hint">Tap a letter to answer. Select any text to ask the coach about it.</p>
       <div class="opts" id="q-opts"></div>
     </div>
     <div class="why" id="q-why" hidden aria-live="polite">
@@ -1111,14 +1117,15 @@ function cur() { return mem.items[run.items[run.idx]]; }
 function renderQ() {
   var it = cur(), n = run.items.length, order = run.order[it.id], L = run.locked;
   $('ro-lap').innerHTML = two(run.idx + 1) + '<small>/' + n + '</small>';
-  $('q-domain').textContent = domById[it.d].name; $('q-stem').innerHTML = fmt(it.stem); $('q-pick').hidden = it.pick === 1;
+  $('q-domain').textContent = domById[it.d].name; $('q-stem').innerHTML = fmt(it.stem); $('q-pick').hidden = it.pick === 1; $('q-hint').hidden = !!L;
   var segs = ''; for (var i = 0; i < n; i++) { var r = run.results[i]; segs += '<span class="seg' + (r ? (r.ok ? ' ok' : ' miss') : (i === run.idx ? ' cur' : '')) + '"></span>'; }
   $('segs').style.gridTemplateColumns = 'repeat(' + n + ', minmax(0, 1fr))'; $('segs').innerHTML = segs;
   var sel = L ? L.sel : run.sel;
   $('q-opts').innerHTML = order.map(function (oi, pos) {
     var chosen = sel.indexOf(oi) !== -1, right = it.ok.indexOf(oi) !== -1, cls = 'opt', mark = 'ABCD'.charAt(pos);
     if (L) { if (right) { cls += ' is-right' + (chosen ? '' : ' is-unpicked'); mark = '✓'; } else if (chosen) { cls += ' is-wrong'; mark = '✕'; } else cls += ' is-dim'; }
-    return '<button class="' + cls + '" type="button" data-i="' + oi + '" aria-pressed="' + (chosen ? 'true' : 'false') + '"' + (L ? ' disabled' : '') + '><span class="opt-l">' + mark + '</span><span class="opt-t">' + fmt(it.opts[oi]) + '</span></button>';
+    if (!L && chosen) cls += ' is-sel';
+    return '<div class="' + cls + '" data-i="' + oi + '"><button class="opt-l" type="button" aria-label="Option ' + 'ABCD'.charAt(pos) + '" aria-pressed="' + (chosen ? 'true' : 'false') + '"' + (L ? ' disabled' : '') + '>' + mark + '</button><span class="opt-t">' + fmt(it.opts[oi]) + '</span></div>';
   }).join('');
   $('q-why').hidden = !L;
   if (L) {
@@ -1212,7 +1219,8 @@ $('btn-settings').addEventListener('click', function () { renderSetup(); show('s
 $('btn-size').addEventListener('click', function () { settings.size = settings.size === 'l' ? 'm' : 'l'; saveSettings(); applySize(); });
 $('btn-busy-back').addEventListener('click', function () { renderHome(); show('home'); });
 $('btn-rv-next').addEventListener('click', function () { renderHome(); show('home'); });
-$('q-opts').addEventListener('click', function (ev) { var el = ev.target; while (el && el !== this && !(el.classList && el.classList.contains('opt'))) el = el.parentNode; if (!el || el === this || el.disabled) return; pick(parseInt(el.getAttribute('data-i'), 10)); });
+// Only the letter strip picks an answer. A tap on the text does nothing, so the text can be selected.
+$('q-opts').addEventListener('click', function (ev) { var b = ev.target.closest && ev.target.closest('.opt-l'); if (!b || b.disabled) return; pick(parseInt(b.parentNode.getAttribute('data-i'), 10)); });
 $('btn-sure').addEventListener('click', function () { lock(true); });
 $('btn-guess').addEventListener('click', function () { lock(false); });
 $('btn-next').addEventListener('click', nextLap);
