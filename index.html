@@ -1019,9 +1019,10 @@ function setSheet(open) {
 }
 function closeChat() { if (!run || !run.chatOpen) return; run.chatOpen = false; renderQ(); try { $('btn-chat').focus(); } catch (e) {} }
 // Put the ask icon next to the end of the selected text: to the right of the last line, or under it at the screen edge.
+var pressing = false;   // a mouse button or a finger is down, so the selection can still change
 function placeAsk() {
   var btn = $('ask-float');
-  if (view !== 'quiz' || !run || run.chatOpen) { btn.hidden = true; return; }
+  if (pressing || view !== 'quiz' || !run || run.chatOpen) { btn.hidden = true; return; }
   var s = window.getSelection && window.getSelection(), t = s ? String(s).trim() : '';
   var inside = s && s.rangeCount && s.anchorNode && $('q-card').contains(s.anchorNode), r = null;
   if (t.length > 2 && inside) { var rects = s.getRangeAt(0).getClientRects(); for (var i = rects.length - 1; i >= 0 && !r; i--) if (rects[i].width > 0) r = rects[i]; }
@@ -1225,6 +1226,10 @@ $('chat-back').addEventListener('click', function () { if (Date.now() - sheetOpe
 document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closeChat(); });
 if (window.visualViewport) { window.visualViewport.addEventListener('resize', function () { if (run && run.chatOpen) fitSheet(); placeAsk(); }); window.visualViewport.addEventListener('scroll', function () { if (run && run.chatOpen) fitSheet(); }); }
 document.addEventListener('selectionchange', placeAsk);
+// Show the ask icon only after the drag ends. The icon itself is excluded, so a press on it still works.
+document.addEventListener('pointerdown', function (ev) { if (ev.target && ev.target.closest && ev.target.closest('#ask-float')) return; pressing = true; placeAsk(); }, true);
+['pointerup', 'pointercancel'].forEach(function (n) { document.addEventListener(n, function () { pressing = false; setTimeout(placeAsk, 0); }, true); });
+window.addEventListener('blur', function () { pressing = false; });
 window.addEventListener('scroll', placeAsk, { passive: true });
 function askSelected(ev) {
   var b = $('ask-float'); if (b.hidden || !run) return;

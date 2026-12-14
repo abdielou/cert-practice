@@ -29,8 +29,14 @@ await page.goto('http://app.test/');
 await page.waitForFunction(() => !document.getElementById('view-home').hidden, null, { timeout: 5000 }).catch(async () => { console.log('DEBUG-HOME', await page.evaluate(() => ({ url: location.href, ls: localStorage.getItem('exam-coach.settings.v1'), views: [...document.querySelectorAll('.view')].map(v => v.id + ':' + v.hidden) })), errors); process.exit(1); });
 await page.click('#btn-go');
 await page.waitForFunction(() => !document.getElementById('view-quiz').hidden, null, { timeout: 20000 });
-// select the words "extract fields" in the stem
+// while the mouse button is down the icon stays hidden; it appears when the button is released
+const box = await page.$eval('#q-stem', el => { const b = el.getBoundingClientRect(); return { x: b.left + 5, y: b.top + 12 }; });
+await page.mouse.move(box.x, box.y); await page.mouse.down();
 await page.evaluate(() => { const n = document.getElementById('q-stem').firstChild, i = n.data.indexOf('extract fields'); const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 14); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });
+await page.mouse.move(box.x + 120, box.y + 30, { steps: 5 });
+await page.waitForTimeout(150);
+res.hiddenWhileDragging = await page.$eval('#ask-float', el => el.hidden) && (await page.evaluate(() => String(getSelection()).length)) > 2;
+await page.mouse.up();
 await page.waitForFunction(() => !document.getElementById('ask-float').hidden, null, { timeout: 4000 }).catch(async () => { console.log('DEBUG', await page.evaluate(() => ({ sel: String(getSelection()), rc: getSelection().rangeCount, rects: getSelection().rangeCount && getSelection().getRangeAt(0).getClientRects().length, stem: document.getElementById('q-stem').innerHTML.slice(0, 80), hidden: document.getElementById('ask-float').hidden })), errors); process.exit(1); });
 res.icon = await page.$eval('#ask-float', el => { const b = el.getBoundingClientRect(), r = getSelection().getRangeAt(0).getBoundingClientRect(); return { icon: [Math.round(b.left), Math.round(b.top), Math.round(b.width)], selEnd: [Math.round(r.right), Math.round(r.top)], onScreen: b.left >= 0 && b.right <= innerWidth }; });
 await page.screenshot({ path: path.join(outDir, 'shot-1-icon.png') });
