@@ -392,9 +392,18 @@ code {
 .tag.recall { background: var(--yellow-wash); color: var(--yellow); }
 .tag.retire { background: var(--green-wash); color: var(--green); }
 .lane-bar i.m { background: var(--green); }
-.skill { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: calc(15.5px * var(--scale)); }
-.skill:last-child { border-bottom: 0; }
+.dom { border-bottom: 1px solid var(--line); }
+.dom:last-child { border-bottom: 0; }
+.dom summary { list-style: none; cursor: pointer; border-bottom: 0; }
+.dom summary::-webkit-details-marker { display: none; }
+.dom summary .lane-n::before { content: '▸'; display: inline-block; width: 1.1em; color: var(--muted); }
+.dom details[open] summary .lane-n::before { content: '▾'; }
+.dom summary .lane-n .lane-w { display: block; padding-left: 1.1em; margin-top: 2px; }
+.dom-skills { padding: 0 0 8px 1.1em; }
+.skill { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 10px; padding: 6px 0; font-size: calc(15.5px * var(--scale)); }
 .skill b { font-family: var(--font-display); font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.skill .lane-bar { height: 3px; }
+.tag.next { background: var(--iron); color: var(--chalk); }
 /* The coach chat is a sheet that slides up from the bottom, so the question stays in place behind it. */
 .sheet-back { position: fixed; inset: 0; z-index: 29; background: rgba(0, 0, 0, .42); opacity: 0; visibility: hidden; }
 .sheet-back.open { opacity: 1; visibility: visible; }
@@ -469,10 +478,9 @@ code {
       <div class="ro" id="st-pace-box"><span class="ro-k">Avg lap</span><span class="ro-v" id="st-pace">–</span></div>
     </div>
     <p class="msg" id="home-msg" hidden></p>
-    <h2>Mastery by domain</h2>
+    <h2>Progress</h2>
+    <p class="fine">Each exam domain, with its skills inside. Tap a domain to open it.</p>
     <ul class="lanes" id="home-domains"></ul>
-    <h2>Skills</h2>
-    <div id="home-skills"></div>
     <p class="fine" id="home-usage"></p>
     <div class="aside-row">
       <button class="btn quiet" type="button" id="btn-settings">Key and model</button>
@@ -1079,6 +1087,7 @@ function stats() {
   a.forEach(function (x) { if (x.ok) right += 1; secs += x.secs || 0; });
   return { n: a.length, right: right, avg: a.length ? secs / a.length : 0, guesses: a.filter(function (x) { return !x.sure; }).length, assisted: a.filter(function (x) { return x.assisted; }).length };
 }
+var domOpen = null;   // which domains are open on the home screen, kept across renders
 function renderHome() {
   applySize();
   var next = ranked()[0], st = stats(), ready = readyFor(next.id).length;
@@ -1087,15 +1096,16 @@ function renderHome() {
   $('btn-go').textContent = ready >= 3 ? 'Start this group' : (writing[next.id] ? 'Being written…' : 'Write this group');
   $('st-n').textContent = st.n; $('st-acc').textContent = st.n ? Math.round(st.right / st.n * 100) + '%' : '–';
   $('st-pace').textContent = st.n ? clock(st.avg) : '–'; $('st-pace-box').className = 'ro' + (st.avg > CONFIG.pace ? ' over' : '');
+  // One list: each domain, with its skills inside. Show only what the learner has earned: a skill counts after a finished group. The 0.3 start value is for scheduling only.
+  if (!domOpen) { domOpen = {}; domOpen[next.d] = true; }
   $('home-domains').innerHTML = DOMAINS.map(function (d) {
-    // Show only what the learner has earned: the average of the skills with a finished group. The 0.3 start value is for scheduling only.
     var ss = SKILLS.filter(function (s) { return s.d === d.id; }), done = ss.filter(function (s) { return skillState(s.id).seen; });
     var m = done.length ? done.reduce(function (t, s) { return t + skillState(s.id).m; }, 0) / done.length : 0;
-    return '<li class="lane"><span class="lane-n">' + esc(d.name) + ' <span class="lane-w">' + d.w + '% of exam · ' + done.length + '/' + ss.length + ' skills</span></span><span class="lane-w">' + (done.length ? Math.round(m * 100) : '–') + '</span><span class="lane-bar"><i class="m" style="width:' + (m * 100).toFixed(0) + '%"></i></span></li>';
-  }).join('');
-  $('home-skills').innerHTML = ranked().map(function (s) {
-    var k = skillState(s.id);
-    return '<div class="skill"><span>' + esc(s.name) + (k.verdict ? '<span class="tag ' + k.verdict + '">' + k.verdict + '</span>' : '') + '</span><b>' + (k.seen ? Math.round(k.m * 100) : '–') + '</b></div>';
+    var rows = ss.map(function (s) {
+      var k = skillState(s.id), km = k.seen ? k.m : 0;
+      return '<div class="skill"><span>' + esc(s.name) + (s.id === next.id ? '<span class="tag next">next</span>' : '') + (k.verdict ? '<span class="tag ' + k.verdict + '">' + k.verdict + '</span>' : '') + '</span><b>' + (k.seen ? Math.round(km * 100) : '–') + '</b><span class="lane-bar"><i class="m" style="width:' + (km * 100).toFixed(0) + '%"></i></span></div>';
+    }).join('');
+    return '<li class="dom"><details data-d="' + esc(String(d.id)) + '"' + (domOpen[d.id] ? ' open' : '') + '><summary class="lane"><span class="lane-n">' + esc(d.name) + ' <span class="lane-w">' + d.w + '% of exam · ' + done.length + '/' + ss.length + ' skills</span></span><span class="lane-w">' + (done.length ? Math.round(m * 100) : '–') + '</span><span class="lane-bar"><i class="m" style="width:' + (m * 100).toFixed(0) + '%"></i></span></summary><div class="dom-skills">' + rows + '</div></details></li>';
   }).join('');
   var u = kvGet('usage', { calls: 0, inTok: 0, outTok: 0 }), g = settings.gate || {};
   $('home-usage').textContent = 'Model ' + settings.model + (g.score ? ' passed the check with ' + g.score + ' of 16' : '') + '. ' + u.calls + ' calls, ' + (u.inTok + u.outTok).toLocaleString() + ' tokens so far' + (u.cacheRead ? ', ' + u.cacheRead.toLocaleString() + ' of them read from cache' : '') + (u.fetches ? ', ' + u.fetches + ' pages fetched' : '') + '. ' +
@@ -1261,6 +1271,7 @@ function askSelected(ev) {
 $('ask-float').addEventListener('pointerdown', askSelected);
 $('ask-float').addEventListener('click', askSelected);
 // Export saves a file. Import reads a file, shows what is in it, and replaces the data only after the learner confirms.
+$('home-domains').addEventListener('toggle', function (ev) { var d = ev.target; if (d && d.getAttribute && d.getAttribute('data-d') && domOpen) domOpen[d.getAttribute('data-d')] = d.open; }, true);
 $('btn-export').addEventListener('click', function () {
   var text = JSON.stringify({ app: 'exam-coach', v: 1, items: Object.keys(mem.items).map(function (k) { return mem.items[k]; }), attempts: mem.attempts, kv: mem.kv });
   var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; }, name = 'exam-coach-backup-' + d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '.json';
