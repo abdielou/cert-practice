@@ -492,7 +492,7 @@ code {
     <input type="file" id="io-file" accept=".json,application/json" hidden>
     <div class="field" id="io-wrap" hidden><p class="fine" id="io-info"></p>
       <div class="aside-row"><button class="btn quiet" type="button" id="btn-io-apply">Replace my data with this file</button><button class="btn quiet" type="button" id="btn-io-cancel">Cancel</button></div></div>
-    <div class="dock"><button class="btn" type="button" id="btn-go">Start this group</button></div>
+    <div class="dock"><p class="fine" id="go-note" style="margin:0 0 6px;text-align:center" hidden></p><button class="btn" type="button" id="btn-go">Start practice</button></div>
   </section>
 
   <!-- QUIZ -->
@@ -1093,7 +1093,9 @@ function renderHome() {
   var next = ranked()[0], st = stats(), ready = readyFor(next.id).length;
   $('home-next').textContent = next.name;
   $('home-eyebrow').textContent = domById[next.d].name + ' · ' + domById[next.d].w + '% of the exam';
-  $('btn-go').textContent = ready >= 3 ? 'Start this group' : (writing[next.id] ? 'Being written…' : 'Write this group');
+  // One label for the learner. A line above the button says when a model call comes first.
+  $('btn-go').textContent = 'Start practice';
+  $('go-note').hidden = ready >= 3; $('go-note').textContent = ready >= 3 ? '' : (writing[next.id] ? 'The coach is writing the questions now.' : 'The coach writes new questions first.');
   $('st-n').textContent = st.n; $('st-acc').textContent = st.n ? Math.round(st.right / st.n * 100) + '%' : '–';
   $('st-pace').textContent = st.n ? clock(st.avg) : '–'; $('st-pace-box').className = 'ro' + (st.avg > CONFIG.pace ? ' over' : '');
   // One list: each domain, with its skills inside. Show only what the learner has earned: a skill counts after a finished group. The 0.3 start value is for scheduling only.
