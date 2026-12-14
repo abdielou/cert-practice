@@ -928,9 +928,10 @@ function reviewPrompt(skill, rows) {
     user: 'Skill: ' + skill.name + '\n\n' + rows.join('\n\n') };
 }
 function tutorPrompt(item, order, history, question, locked) {
+  var letters = function (set) { return order.map(function (oi, i) { return set.indexOf(oi) !== -1 ? 'ABCD'.charAt(i) : ''; }).join(''); };
   var shown = item.stem + '\n' + order.map(function (oi, i) { return 'ABCD'.charAt(i) + ') ' + item.opts[oi]; }).join('\n');
   var sys = locked
-    ? RULES + ' TASK: discuss. The learner has answered this question. The key is: ' + order.map(function (oi, i) { return item.ok.indexOf(oi) !== -1 ? 'ABCD'.charAt(i) : ''; }).join('') + '. Rationale: ' + item.why + ' Discuss it candidly in at most 90 words. If the learner shows the key is wrong or the question ambiguous, say so plainly.'
+    ? RULES + ' TASK: discuss. The learner has answered this question. The key is: ' + order.map(function (oi, i) { return item.ok.indexOf(oi) !== -1 ? 'ABCD'.charAt(i) : ''; }).join('') + '. The learner chose: ' + letters(locked.sel) + ', which is ' + (locked.ok ? 'correct' : 'wrong') + ', and said they were ' + (locked.sure ? 'sure' : 'guessing') + '. Rationale: ' + item.why + ' Discuss it candidly in at most 90 words. If the learner shows the key is wrong or the question ambiguous, say so plainly.'
     : RULES + ' TASK: clarify. The learner has NOT answered yet and you have not been given the key. Help them understand what is being asked: define a term, restate the scenario, or explain a concept in general. Do not say or hint which option is right or wrong, do not rank or eliminate options, and do not work the problem. If asked for the answer, decline in one sentence and offer to clarify a term instead. At most 70 words.';
   return { task: locked ? 'discuss' : 'clarify', maxTokens: 3000, system: sys,
     user: 'Question on screen:\n' + shown + '\n\n' + history.map(function (h) { return (h.me ? 'Learner: ' : 'Coach: ') + h.text; }).join('\n') + (history.length ? '\n' : '') + 'Learner: ' + question };
@@ -1037,7 +1038,7 @@ function placeAsk() {
   var x = r.right + gap, y = r.top + r.height / 2 - size / 2;
   if (x + size > w - 4) { x = Math.min(r.right - size / 2, w - size - 4); y = r.bottom + gap; }
   btn.style.left = Math.max(4, Math.round(x)) + 'px'; btn.style.top = Math.max(4, Math.min(Math.round(y), h - size - 4)) + 'px';
-  btn.setAttribute('data-q', t.slice(0, 300)); btn.hidden = false;
+  btn.setAttribute('data-q', t.slice(0, 300)); btn.setAttribute('data-from', selOrigin(s.anchorNode)); btn.hidden = false;
 }
 function note(id, text, kind) { var el = $(id); el.hidden = !text; el.className = 'msg' + (kind ? ' ' + kind : ''); el.textContent = text || ''; }
 function applySize() { $('app').setAttribute('data-size', settings.size === 'l' ? 'l' : 'm'); $('btn-size').textContent = settings.size === 'l' ? 'Text: large' : 'Text: regular'; }
@@ -1173,7 +1174,7 @@ function sendChat() {
   var mine = run;
   run.chat.push({ me: true, text: q }); if (!locked) run.assisted = true; box.value = ''; run.chatBusy = true; renderQ();
   var btn = $('btn-chat-send'); btn.disabled = true;
-  callModel(tutorPrompt(it, run.order[it.id], history, q, locked)).then(function (r) { mine.chat.push({ me: false, text: r.text.trim() || 'No reply.' }); })
+  callModel(tutorPrompt(it, run.order[it.id], history, q, run.locked)).then(function (r) { mine.chat.push({ me: false, text: r.text.trim() || 'No reply.' }); })
     .catch(function (e) { mine.chat.push({ me: false, text: 'The coach could not answer: ' + e.message }); })
     .then(function () { mine.chatBusy = false; btn.disabled = false; if (view === 'quiz' && run === mine) renderQ(); });
 }
@@ -1239,11 +1240,20 @@ document.addEventListener('pointerdown', function (ev) { if (ev.target && ev.tar
 ['pointerup', 'pointercancel'].forEach(function (n) { document.addEventListener(n, function () { pressing = false; setTimeout(placeAsk, 0); }, true); });
 window.addEventListener('blur', function () { pressing = false; });
 window.addEventListener('scroll', placeAsk, { passive: true });
+// Name the part of the screen where the selection starts, so the coach knows what the quote is from.
+function selOrigin(node) {
+  var el = node && node.nodeType === 1 ? node : node && node.parentNode; if (!el || !el.closest) return '';
+  var o = el.closest('.opt'), l = o && o.querySelector('.opt-l');
+  if (l) return (l.getAttribute('aria-label') || 'an option').replace(/^O/, 'o');
+  if ($('q-why').contains(el)) return 'the explanation';
+  if ($('q-stem').contains(el)) return 'the question';
+  return '';
+}
 function askSelected(ev) {
   var b = $('ask-float'); if (b.hidden || !run) return;
   if (ev) ev.preventDefault();          // keep the tap from clearing the selection before it is read
-  var t = b.getAttribute('data-q') || ''; run.chatOpen = true; renderQ();
-  $('chat-in').value = 'About "' + t + '": '; try { window.getSelection().removeAllRanges(); $('chat-in').focus(); } catch (e) {}
+  var t = b.getAttribute('data-q') || '', from = b.getAttribute('data-from') || ''; run.chatOpen = true; renderQ();
+  $('chat-in').value = 'About "' + t + '"' + (from ? ' (from ' + from + ')' : '') + ': '; try { window.getSelection().removeAllRanges(); $('chat-in').focus(); } catch (e) {}
 }
 $('ask-float').addEventListener('pointerdown', askSelected);
 $('ask-float').addEventListener('click', askSelected);

@@ -16,7 +16,7 @@ await ctx.route(/fonts\./, r => r.abort());
 await ctx.route('http://app.test/', r => r.fulfill({ contentType: 'text/html', body: html }));
 const reply = t => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } });
 await ctx.route('https://api.anthropic.com/**', async r => {
-  const b = JSON.parse(r.request().postData()); const task = (b.system[0].text.match(/TASK: (\w+)/) || [])[1];
+  const b = JSON.parse(r.request().postData()); const task = (b.system[0].text.match(/TASK: (\w+)/) || [])[1]; if (task === 'discuss') res.discussSystem = (b.system[0].text.match(/The learner chose: [^.]*\./) || [''])[0];
   let t = 'A fixed workflow means that code controls the order of the steps. I cannot say which option is right, but I can define a term for you.';
   if (task === 'generate') t = JSON.stringify({ items: [0, 1, 2, 3].map(i => ({ stem: `An insurer's claims intake always runs the same five steps in a fixed order: extract fields, validate against policy, score, route, log. Auditors require identical step order on every claim (${i}). Which architecture fits best?`, opts: ['RIGHT Application code that runs the five steps in order and calls Claude only inside steps.', 'An agent loop with `max_turns` set to five.', 'An orchestrator agent that spawns one subagent per step.', 'A single agent loop given all five tools.'], ok: [0], pick: 1, why: 'Code owns a fixed path.', source: 'https://platform.claude.com/docs/en/agent-sdk/agent-loop' })) });
   if (task === 'solve') t = JSON.stringify({ answers: b.messages[0].content.split('\n\n').map(q => ({ choose: [q.split('\n').slice(1).findIndex(l => /^\d\) RIGHT/.test(l))], sound: true, problem: '' })) });
@@ -59,6 +59,7 @@ res.textTapDoesNotPick = await page.$eval('#btn-sure', el => el.disabled);
 await page.evaluate(() => { const n = document.querySelector('#q-opts .opt-t').firstChild; const r = document.createRange(); r.setStart(n, 0); r.setEnd(n, 12); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });
 await page.waitForTimeout(100);
 res.iconOnOptionText = await page.$eval('#ask-float', el => !el.hidden);
+res.optionOrigin = await page.$eval('#ask-float', el => el.getAttribute('data-from'));
 await page.screenshot({ path: path.join(outDir, 'shot-3-option.png') });
 await page.evaluate(() => getSelection().removeAllRanges());
 await page.tap('#q-opts .opt-l'); await page.tap('#btn-sure');
@@ -68,6 +69,8 @@ await page.evaluate(() => { const n = document.getElementById('q-why-text').firs
 await page.waitForTimeout(100);
 res.iconOnExplanation = await page.$eval('#ask-float', el => !el.hidden);
 await page.tap('#ask-float'); await page.waitForTimeout(350);
+res.explanationPrefill = await page.inputValue('#chat-in');
+await page.type('#chat-in', 'why?'); await page.tap('#btn-chat-send'); await page.waitForFunction(() => document.querySelectorAll('#chat-log .ai').length >= 1);
 res.explanationAsk = [await page.$eval('#chat-label', el => el.textContent), await page.inputValue('#chat-in')];
 await page.tap('#btn-chat-close'); await page.waitForTimeout(350);
 await page.tap('#btn-chat'); await page.waitForTimeout(350);
