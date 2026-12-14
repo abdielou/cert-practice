@@ -30,12 +30,23 @@ res.afterTap = await state();
 await page.evaluate(() => document.getElementById('home-domains').scrollIntoView());
 await page.screenshot({ path: path.join(outDir, 'shot-home.png') });
 // the chat model setting saves without a new model check, and survives a reload
-const tasks = []; await ctx.route('https://api.anthropic.com/**', r => { tasks.push((r.request().postData().match(/TASK: (\w+)/) || [])[1]); r.abort(); });
-await page.tap('#btn-settings'); await page.fill('#f-chat-model', 'mock-chat'); await page.tap('#btn-gate'); await page.waitForTimeout(300);
-res.backHomeNoCheck = await page.$eval('#view-home', el => !el.hidden) && tasks.every(x => x === 'generate');   // only the background write of the next group, no model check
+const tasks = []; let failPing = true;
+await ctx.route('https://api.anthropic.com/**', r => { const b = JSON.parse(r.request().postData()), task = (b.system[0].text.match(/TASK: (\w+)/) || [])[1]; tasks.push(task + ':' + b.model);
+  if (task !== 'ping') return r.abort();
+  if (failPing) return r.fulfill({ status: 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ type: 'error', error: { type: 'not_found_error', message: 'model: mock-chat' } }) });
+  r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', usage: { input_tokens: 5, output_tokens: 1 } }) }); });
+await page.tap('#btn-settings'); res.labelSave = await page.$eval('#btn-gate', el => el.textContent);
+await page.fill('#f-chat-model', 'mock-chat'); res.labelChat = await page.$eval('#btn-gate', el => el.textContent);
+await page.fill('#f-model-manual', 'other'); res.labelBoth = await page.$eval('#btn-gate', el => el.textContent);
+await page.fill('#f-chat-model', ''); res.labelMain = await page.$eval('#btn-gate', el => el.textContent);
+await page.fill('#f-model-manual', 'mock'); await page.fill('#f-chat-model', 'mock-chat');
+await page.tap('#btn-gate'); await page.waitForTimeout(400);
+res.badChatModel = [await page.$eval('#view-setup', el => !el.hidden), (await page.$eval('#setup-msg', el => el.textContent)).slice(0, 60)];
+failPing = false; await page.tap('#btn-gate'); await page.waitForTimeout(400);
+res.backHomeNoCheck = await page.$eval('#view-home', el => !el.hidden) && !tasks.some(x => /^gate/.test(x)) && tasks.filter(x => x === 'ping:mock-chat').length === 2;   // one short call per try to the chat model, no 16-question check
 res.usageLine = (await page.$eval('#home-usage', el => el.textContent)).slice(0, 80);
 await page.reload(); await page.waitForFunction(() => !document.getElementById('view-home').hidden);
-await page.tap('#btn-settings'); res.chatModelKept = await page.inputValue('#f-chat-model');
+await page.tap('#btn-settings'); res.chatModelKept = await page.inputValue('#f-chat-model'); res.labelAfter = await page.$eval('#btn-gate', el => el.textContent);
 await page.screenshot({ path: path.join(outDir, 'shot-setup.png'), fullPage: true });
 res.overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
 res.errors = errors;

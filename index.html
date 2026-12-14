@@ -465,7 +465,7 @@ code {
     <div class="field"><label for="f-model">Model</label><select id="f-model"><option value="">Load models first</option></select></div>
     <div class="field"><label for="f-model-manual">Or type a model ID</label><input id="f-model-manual" type="text" autocomplete="off" spellcheck="false"></div>
     <div class="field"><label for="f-chat-model">Chat model (optional)</label><input id="f-chat-model" type="text" list="chat-models" autocomplete="off" spellcheck="false" placeholder="Same as the model above"><datalist id="chat-models"></datalist>
-      <p class="fine">Used only for the coach chat. A fast, low-cost model fits. It is not checked, because it never writes a question or an answer key.</p></div>
+      <p class="fine">Used only for the coach chat. A fast, low-cost model fits. The test sends it one short message. It does not get the 16 questions, because it never writes a question or an answer key.</p></div>
     <label class="check" id="f-ground-wrap"><input type="checkbox" id="f-ground" checked><span>Ground questions in the official guide and docs using the API's web fetch tool. Costs more tokens per group.</span></label>
     <p class="msg" id="setup-msg" hidden></p>
     <div class="dock"><button class="btn" type="button" id="btn-gate">Test this model</button></div>
@@ -857,7 +857,7 @@ function callModel(opt) {
 var FETCH_TOOLS = ['web_fetch_20260318', 'web_fetch_20250910'];   // newest first; older models take only the basic one
 var fetchVersion = {};   // model -> index of the version that model accepted
 function cutOff() { var e = new Error('The answer was cut off at the token limit, even after a retry with double the budget. Try a model with a larger output limit, or turn off grounding in Key and model.'); e.cutOff = true; return e; }
-function modelFor(task) { return (task === 'clarify' || task === 'discuss') && settings.chatModel ? settings.chatModel : settings.model; }
+function modelFor(task) { return (task === 'clarify' || task === 'discuss' || task === 'ping') && settings.chatModel ? settings.chatModel : settings.model; }
 function callOnce(opt) {
   var model = modelFor(opt.task);   // the chat can use its own model; all other tasks use the checked model
   if (settings.provider !== 'anthropic') {
@@ -1061,7 +1061,7 @@ function renderSetup() {
   $('f-provider').value = settings.provider; $('f-base').value = settings.baseUrl || ''; $('f-key').value = apiKey;
   $('f-remember').checked = !!settings.remember; $('f-ground').checked = settings.ground !== false; $('f-model-manual').value = settings.model || ''; $('f-chat-model').value = settings.chatModel || '';
   $('f-base-wrap').hidden = settings.provider !== 'openai'; $('f-ground-wrap').hidden = settings.provider !== 'anthropic';
-  note('setup-msg', '');
+  note('setup-msg', ''); gateLabel();
 }
 function readSetup() {
   settings.provider = $('f-provider').value; settings.baseUrl = $('f-base').value.trim(); apiKey = $('f-key').value.trim();
@@ -1073,19 +1073,36 @@ function runGate() {
   if (!apiKey) return note('setup-msg', 'Enter an API key.', 'bad');
   if (!settings.model) return note('setup-msg', 'Choose a model, or type a model ID.', 'bad');
   if (settings.provider === 'openai' && !/^https:\/\//.test(settings.baseUrl)) return note('setup-msg', 'Enter an https base URL.', 'bad');
-  // The model already passed the check. Save the other settings and do not run the 16 questions again.
-  var g0 = settings.gate;
-  if (g0 && g0.model === settings.model && g0.provider === settings.provider && g0.score >= CONFIG.gatePass) { renderHome(); show('home'); prefetch(); return; }
   var btn = $('btn-gate'); btn.disabled = true; btn.textContent = 'Testing…';
+  var done = function () { btn.disabled = false; gateLabel(); };
+  // Step 2: the chat model gets one short call, to prove the ID works. It is not graded.
+  var chat = function () {
+    if (!chatPending()) { done(); renderHome(); show('home'); prefetch(); return; }
+    note('setup-msg', 'Sending one short message to ' + settings.chatModel + ' to check that it answers.');
+    callModel({ task: 'ping', maxTokens: 300, system: 'TASK: ping. Reply with the single word: ok.', user: 'ok' }).catch(function (e) { if (!e.cutOff) throw e; })
+      .then(function () { settings.chatOk = settings.provider + '|' + settings.chatModel; saveSettings(); done(); renderHome(); show('home'); prefetch(); })
+      .catch(function (e) { done(); note('setup-msg', 'The chat model ' + settings.chatModel + ' did not answer: ' + e.message, 'bad'); });
+  };
+  // Step 1: the main model answers the 16 questions, unless it already passed.
+  if (gatePassed()) return chat();
   note('setup-msg', 'Asking ' + settings.model + ' the 16 hand-checked questions. It must get ' + CONFIG.gatePass + ' right before it may write yours.');
   var qs = shuffle(GOLDEN.slice()).map(function (q) { var view = shuffle(q.opts.map(function (_, i) { return i; })); return { stem: q.stem, pick: q.pick || 1, opts: view.map(function (i) { return q.opts[i]; }), ok: q.ok.map(function (i) { return view.indexOf(i); }) }; });
   callModel(gatePrompt(qs)).then(function (r) {
     var ans = parseJson(r.text, 'answers').answers || [], right = 0;
     qs.forEach(function (q, n) { if (Array.isArray(ans[n]) && sameSet(ans[n].map(Number), q.ok)) right += 1; });
     settings.gate = { model: settings.model, provider: settings.provider, score: right, at: Date.now() }; saveSettings();
-    if (right >= CONFIG.gatePass) { renderHome(); show('home'); prefetch(); }
-    else note('setup-msg', settings.model + ' scored ' + right + ' of 16. That is below the bar of ' + CONFIG.gatePass + ', so its questions would not be reliable. Choose a stronger model.', 'bad');
-  }).catch(function (e) { note('setup-msg', e.message, 'bad'); }).then(function () { btn.disabled = false; btn.textContent = 'Test this model'; });
+    if (right >= CONFIG.gatePass) return chat();
+    done(); note('setup-msg', settings.model + ' scored ' + right + ' of 16. That is below the bar of ' + CONFIG.gatePass + ', so its questions would not be reliable. Choose a stronger model.', 'bad');
+  }).catch(function (e) { done(); note('setup-msg', e.message, 'bad'); });
+}
+function gatePassed() { var g = settings.gate; return !!(g && g.model === settings.model && g.provider === settings.provider && g.score >= CONFIG.gatePass); }
+function chatPending() { return !!settings.chatModel && settings.chatOk !== settings.provider + '|' + settings.chatModel; }
+// The button says what a tap does, from the values now in the form.
+function gateLabel() {
+  var model = $('f-model-manual').value.trim() || $('f-model').value, chatModel = $('f-chat-model').value.trim(), prov = $('f-provider').value, g = settings.gate;
+  if (chatModel === model) chatModel = '';
+  var main = !(g && g.model === model && g.provider === prov && g.score >= CONFIG.gatePass), chat = !!chatModel && settings.chatOk !== prov + '|' + chatModel;
+  $('btn-gate').textContent = main && chat ? 'Test these models' : main ? 'Test this model' : chat ? 'Test the chat model' : 'Save';
 }
 
 /* ----- home / dashboard ----- */
@@ -1117,7 +1134,7 @@ function renderHome() {
     return '<li class="dom"><details data-d="' + esc(String(d.id)) + '"' + (domOpen[d.id] ? ' open' : '') + '><summary class="lane"><span class="lane-n">' + esc(d.name) + ' <span class="lane-w">' + d.w + '% of exam · ' + done.length + '/' + ss.length + ' skills</span></span><span class="lane-w">' + (done.length ? Math.round(m * 100) : '–') + '</span><span class="lane-bar"><i class="m" style="width:' + (m * 100).toFixed(0) + '%"></i></span></summary><div class="dom-skills">' + rows + '</div></details></li>';
   }).join('');
   var u = kvGet('usage', { calls: 0, inTok: 0, outTok: 0 }), g = settings.gate || {};
-  $('home-usage').textContent = 'Model ' + settings.model + (g.score ? ' passed the check with ' + g.score + ' of 16' : '') + '. ' + (settings.chatModel ? 'Chat model ' + settings.chatModel + ', not checked. ' : '') + u.calls + ' calls, ' + (u.inTok + u.outTok).toLocaleString() + ' tokens so far' + (u.cacheRead ? ', ' + u.cacheRead.toLocaleString() + ' of them read from cache' : '') + (u.fetches ? ', ' + u.fetches + ' pages fetched' : '') + '. ' +
+  $('home-usage').textContent = 'Model ' + settings.model + (g.score ? ' passed the check with ' + g.score + ' of 16' : '') + '. ' + (settings.chatModel ? 'Chat model ' + settings.chatModel + '. ' : '') + u.calls + ' calls, ' + (u.inTok + u.outTok).toLocaleString() + ' tokens so far' + (u.cacheRead ? ', ' + u.cacheRead.toLocaleString() + ' of them read from cache' : '') + (u.fetches ? ', ' + u.fetches + ' pages fetched' : '') + '. ' +
     (settings.ground && settings.provider === 'anthropic' && kvGet('groundNote', '') ? 'Grounding is off because the provider refused the fetch tool: ' + kvGet('groundNote', '') + ' ' : '') +
     kvGet('dropped', 0) + ' draft questions rejected by the second pass. ' + st.guesses + ' guesses and ' + st.assisted + ' assisted answers on record. Mastery runs 0 to 100 and changes when you finish a group. A dash means no finished group yet.';
 }
@@ -1238,6 +1255,7 @@ $('btn-models').addEventListener('click', function () {
 });
 $('f-model').addEventListener('change', function () { if (this.value) $('f-model-manual').value = this.value; });
 $('btn-gate').addEventListener('click', runGate);
+['f-model', 'f-model-manual', 'f-chat-model', 'f-provider'].forEach(function (id) { $(id).addEventListener('input', gateLabel); $(id).addEventListener('change', gateLabel); });
 $('btn-go').addEventListener('click', startGroup);
 $('btn-settings').addEventListener('click', function () { renderSetup(); show('setup'); });
 $('btn-size').addEventListener('click', function () { settings.size = settings.size === 'l' ? 'm' : 'l'; saveSettings(); applySize(); });
