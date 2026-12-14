@@ -26,7 +26,7 @@ Everything exam-specific is in `CONFIG`, `DOMAINS` and `GOLDEN` at the top of th
 6. **Clarify and discuss** (`tutorPrompt`). Before lock-in the tutor is NOT given the answer key and is told not to rank options; using it marks the answer as assisted. After lock-in it gets the key and rationale. Selecting text in the question shows "Ask about this".
 7. **Review** (`finishGroup`, `reviewPrompt`). The model returns a diagnosis, a verdict (reinforce, recall, retire) and a note for the question writer. Code falls back to a score-based verdict if the call fails.
 8. **Prefetch** (`prefetch`). The next skill's group is written in the background so the walk never waits.
-9. **Storage.** IndexedDB database `exam-coach` with stores `items`, `attempts`, `kv` (mastery, usage, groups, dropped, flags), mirrored in `mem`. Settings in localStorage key `exam-coach.settings.v1`. Export and import as JSON, never including the key.
+9. **Storage.** IndexedDB database `exam-coach` with stores `items`, `attempts`, `kv` (mastery, usage, groups, dropped, flags), mirrored in `mem`. Settings in localStorage key `exam-coach.settings.v1`. Export downloads a JSON file and import reads a JSON file, never including the key.
 
 Model calls go through `callModel` → `callOnce`. Anthropic: `POST /v1/messages` with `anthropic-dangerous-direct-browser-access: true`, system block with `cache_control`, handles `pause_turn`, `max_tokens`, `refusal`. Other providers: `POST {base}/chat/completions`. Every prompt's system text contains `TASK: <name>` (gate, generate, solve, review, clarify, discuss), which makes calls easy to mock.
 

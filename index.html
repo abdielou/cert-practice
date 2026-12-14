@@ -481,8 +481,9 @@ code {
       <button class="btn quiet" type="button" id="btn-import">Import</button>
       <button class="btn quiet" type="button" id="btn-reset">Erase progress</button>
     </div>
-    <div class="field" id="io-wrap" hidden><label for="io-box">Backup</label><textarea id="io-box" spellcheck="false"></textarea>
-      <div class="aside-row"><button class="btn quiet" type="button" id="btn-io-apply" hidden>Replace my data with this</button></div></div>
+    <input type="file" id="io-file" accept=".json,application/json" hidden>
+    <div class="field" id="io-wrap" hidden><p class="fine" id="io-info"></p>
+      <div class="aside-row"><button class="btn quiet" type="button" id="btn-io-apply">Replace my data with this file</button><button class="btn quiet" type="button" id="btn-io-cancel">Cancel</button></div></div>
     <div class="dock"><button class="btn" type="button" id="btn-go">Start this group</button></div>
   </section>
 
@@ -1257,20 +1258,38 @@ function askSelected(ev) {
 }
 $('ask-float').addEventListener('pointerdown', askSelected);
 $('ask-float').addEventListener('click', askSelected);
+// Export saves a file. Import reads a file, shows what is in it, and replaces the data only after the learner confirms.
 $('btn-export').addEventListener('click', function () {
-  $('io-wrap').hidden = false; $('btn-io-apply').hidden = true;
-  $('io-box').value = JSON.stringify({ app: 'exam-coach', v: 1, items: Object.keys(mem.items).map(function (k) { return mem.items[k]; }), attempts: mem.attempts, kv: mem.kv });
-  try { $('io-box').focus(); $('io-box').select(); if (navigator.clipboard) navigator.clipboard.writeText($('io-box').value).catch(function () {}); } catch (e) {}
-  note('home-msg', 'Your data is in the box below, and on the clipboard if the browser allowed it. It does not include your key.');
-});
-$('btn-import').addEventListener('click', function () { $('io-wrap').hidden = false; $('io-box').value = ''; $('btn-io-apply').hidden = false; note('home-msg', 'Paste a backup into the box, then confirm.'); });
-$('btn-io-apply').addEventListener('click', function () {
+  var text = JSON.stringify({ app: 'exam-coach', v: 1, items: Object.keys(mem.items).map(function (k) { return mem.items[k]; }), attempts: mem.attempts, kv: mem.kv });
+  var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; }, name = 'exam-coach-backup-' + d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '.json';
   try {
-    var j = JSON.parse($('io-box').value); if (!j || j.app !== 'exam-coach' || !Array.isArray(j.items) || !Array.isArray(j.attempts)) throw new Error('bad');
-    ['items', 'attempts', 'kv'].forEach(clearStore);
-    mem = { items: {}, attempts: [], kv: {} }; j.items.forEach(saveItem); j.attempts.forEach(saveAttempt); Object.keys(j.kv || {}).forEach(function (k) { kvSet(k, j.kv[k]); });
-    $('io-wrap').hidden = true; renderHome(); note('home-msg', 'Backup restored.', 'good');
-  } catch (e) { note('home-msg', 'That is not an Exam coach backup.', 'bad'); }
+    var url = URL.createObjectURL(new Blob([text], { type: 'application/json' })), l = document.createElement('a');
+    l.href = url; l.download = name; document.body.appendChild(l); l.click(); document.body.removeChild(l); setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+    note('home-msg', 'Saved ' + name + ' to your downloads. It does not include your key.', 'good');
+  } catch (e) { note('home-msg', 'The browser could not save the file: ' + e.message, 'bad'); }
+});
+var ioPending = null;
+function ioClose() { ioPending = null; $('io-wrap').hidden = true; $('io-file').value = ''; }
+$('btn-import').addEventListener('click', function () { ioClose(); $('io-file').click(); });
+$('io-file').addEventListener('change', function () {
+  var f = this.files && this.files[0]; if (!f) return;
+  var rd = new FileReader();
+  rd.onerror = function () { ioClose(); note('home-msg', 'The browser could not read that file.', 'bad'); };
+  rd.onload = function () {
+    try {
+      var j = JSON.parse(String(rd.result)); if (!j || j.app !== 'exam-coach' || !Array.isArray(j.items) || !Array.isArray(j.attempts)) throw new Error('bad');
+      ioPending = j; $('io-info').textContent = f.name + ' has ' + j.items.length + ' questions and ' + j.attempts.length + ' answers. This browser has ' + Object.keys(mem.items).length + ' questions and ' + mem.attempts.length + ' answers. The file replaces them.';
+      $('io-wrap').hidden = false; note('home-msg', '');
+    } catch (e) { ioClose(); note('home-msg', 'That file is not an Exam coach backup.', 'bad'); }
+  };
+  rd.readAsText(f);
+});
+$('btn-io-cancel').addEventListener('click', function () { ioClose(); note('home-msg', 'Import cancelled. Your data did not change.'); });
+$('btn-io-apply').addEventListener('click', function () {
+  var j = ioPending; if (!j) return;
+  ['items', 'attempts', 'kv'].forEach(clearStore);
+  mem = { items: {}, attempts: [], kv: {} }; j.items.forEach(saveItem); j.attempts.forEach(saveAttempt); Object.keys(j.kv || {}).forEach(function (k) { kvSet(k, j.kv[k]); });
+  ioClose(); renderHome(); note('home-msg', 'Backup restored.', 'good');
 });
 var resetArmed = 0;
 $('btn-reset').addEventListener('click', function () {

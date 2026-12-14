@@ -22,4 +22,4 @@ Everything exam-specific is in `CONFIG` and `DOMAINS` near the top of the script
 OpenCode's browser access is not tested.
 
 ## Your data
-Progress is stored in this browser only, for this site address. Use Export for a backup before you clear site data or change browser.
+Progress is stored in this browser only, for this site address. Export saves a backup file to your downloads. Import reads a backup file and replaces the data after you confirm. Make a backup before you clear site data or change browser.
