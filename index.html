@@ -1088,8 +1088,10 @@ function renderHome() {
   $('st-n').textContent = st.n; $('st-acc').textContent = st.n ? Math.round(st.right / st.n * 100) + '%' : '–';
   $('st-pace').textContent = st.n ? clock(st.avg) : '–'; $('st-pace-box').className = 'ro' + (st.avg > CONFIG.pace ? ' over' : '');
   $('home-domains').innerHTML = DOMAINS.map(function (d) {
-    var ss = SKILLS.filter(function (s) { return s.d === d.id; }), m = ss.reduce(function (t, s) { return t + skillState(s.id).m; }, 0) / ss.length;
-    return '<li class="lane"><span class="lane-n">' + esc(d.name) + ' <span class="lane-w">' + d.w + '%</span></span><span class="lane-w">' + Math.round(m * 100) + '</span><span class="lane-bar"><i class="m" style="width:' + (m * 100).toFixed(0) + '%"></i></span></li>';
+    // Show only what the learner has earned: the average of the skills with a finished group. The 0.3 start value is for scheduling only.
+    var ss = SKILLS.filter(function (s) { return s.d === d.id; }), done = ss.filter(function (s) { return skillState(s.id).seen; });
+    var m = done.length ? done.reduce(function (t, s) { return t + skillState(s.id).m; }, 0) / done.length : 0;
+    return '<li class="lane"><span class="lane-n">' + esc(d.name) + ' <span class="lane-w">' + d.w + '% of exam · ' + done.length + '/' + ss.length + ' skills</span></span><span class="lane-w">' + (done.length ? Math.round(m * 100) : '–') + '</span><span class="lane-bar"><i class="m" style="width:' + (m * 100).toFixed(0) + '%"></i></span></li>';
   }).join('');
   $('home-skills').innerHTML = ranked().map(function (s) {
     var k = skillState(s.id);
@@ -1098,7 +1100,7 @@ function renderHome() {
   var u = kvGet('usage', { calls: 0, inTok: 0, outTok: 0 }), g = settings.gate || {};
   $('home-usage').textContent = 'Model ' + settings.model + (g.score ? ' passed the check with ' + g.score + ' of 16' : '') + '. ' + u.calls + ' calls, ' + (u.inTok + u.outTok).toLocaleString() + ' tokens so far' + (u.cacheRead ? ', ' + u.cacheRead.toLocaleString() + ' of them read from cache' : '') + (u.fetches ? ', ' + u.fetches + ' pages fetched' : '') + '. ' +
     (settings.ground && settings.provider === 'anthropic' && kvGet('groundNote', '') ? 'Grounding is off because the provider refused the fetch tool: ' + kvGet('groundNote', '') + ' ' : '') +
-    kvGet('dropped', 0) + ' draft questions rejected by the second pass. ' + st.guesses + ' guesses and ' + st.assisted + ' assisted answers on record. Mastery runs 0 to 100.';
+    kvGet('dropped', 0) + ' draft questions rejected by the second pass. ' + st.guesses + ' guesses and ' + st.assisted + ' assisted answers on record. Mastery runs 0 to 100 and changes when you finish a group. A dash means no finished group yet.';
 }
 function startGroup() {
   var skill = ranked()[0], ready = readyFor(skill.id);
