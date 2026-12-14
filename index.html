@@ -464,6 +464,8 @@ code {
     <div class="aside-row"><button class="btn quiet" type="button" id="btn-models">Load models</button></div>
     <div class="field"><label for="f-model">Model</label><select id="f-model"><option value="">Load models first</option></select></div>
     <div class="field"><label for="f-model-manual">Or type a model ID</label><input id="f-model-manual" type="text" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="f-chat-model">Chat model (optional)</label><input id="f-chat-model" type="text" list="chat-models" autocomplete="off" spellcheck="false" placeholder="Same as the model above"><datalist id="chat-models"></datalist>
+      <p class="fine">Used only for the coach chat. A fast, low-cost model fits. It is not checked, because it never writes a question or an answer key.</p></div>
     <label class="check" id="f-ground-wrap"><input type="checkbox" id="f-ground" checked><span>Ground questions in the official guide and docs using the API's web fetch tool. Costs more tokens per group.</span></label>
     <p class="msg" id="setup-msg" hidden></p>
     <div class="dock"><button class="btn" type="button" id="btn-gate">Test this model</button></div>
@@ -855,9 +857,11 @@ function callModel(opt) {
 var FETCH_TOOLS = ['web_fetch_20260318', 'web_fetch_20250910'];   // newest first; older models take only the basic one
 var fetchVersion = {};   // model -> index of the version that model accepted
 function cutOff() { var e = new Error('The answer was cut off at the token limit, even after a retry with double the budget. Try a model with a larger output limit, or turn off grounding in Key and model.'); e.cutOff = true; return e; }
+function modelFor(task) { return (task === 'clarify' || task === 'discuss') && settings.chatModel ? settings.chatModel : settings.model; }
 function callOnce(opt) {
+  var model = modelFor(opt.task);   // the chat can use its own model; all other tasks use the checked model
   if (settings.provider !== 'anthropic') {
-    return http('POST', baseUrl() + '/chat/completions', { model: settings.model, max_tokens: opt.maxTokens || 2000,
+    return http('POST', baseUrl() + '/chat/completions', { model: model, max_tokens: opt.maxTokens || 2000,
       messages: [{ role: 'system', content: opt.system }, { role: 'user', content: opt.user }] }).then(function (d) {
       addUsage(d.usage && d.usage.prompt_tokens, d.usage && d.usage.completion_tokens);
       var c = d.choices && d.choices[0];
@@ -866,10 +870,10 @@ function callOnce(opt) {
     });
   }
   var grounded = !!(opt.urls && opt.urls.length && settings.ground);
-  var body = { model: settings.model, max_tokens: opt.maxTokens || 2000,
+  var body = { model: model, max_tokens: opt.maxTokens || 2000,
     system: [{ type: 'text', text: opt.system }],
     messages: [{ role: 'user', content: opt.user }] };
-  var ver = fetchVersion[settings.model] || 0, fetched = {};
+  var ver = fetchVersion[model] || 0, fetched = {};
   function tool() {
     return { type: FETCH_TOOLS[ver], name: 'web_fetch', max_uses: Math.min(opt.urls.length, 5), allowed_domains: CONFIG.fetchDomains, max_content_tokens: 25000 };
   }
@@ -885,7 +889,7 @@ function callOnce(opt) {
       var u = d.usage || {};
       addUsage(u.input_tokens, u.output_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.server_tool_use && u.server_tool_use.web_fetch_requests);
       fetchedUrls(d.content, fetched);
-      if (grounded) fetchVersion[settings.model] = ver;
+      if (grounded) fetchVersion[model] = ver;
       if (d.stop_reason === 'pause_turn' && turns < 3) { turns += 1; body.messages.push({ role: 'assistant', content: d.content }); return send(); }
       if (d.stop_reason === 'max_tokens') throw cutOff();
       if (d.stop_reason === 'refusal') throw new Error('The model declined this request.');
@@ -1055,20 +1059,23 @@ function applySize() { $('app').setAttribute('data-size', settings.size === 'l' 
 /* ----- setup ----- */
 function renderSetup() {
   $('f-provider').value = settings.provider; $('f-base').value = settings.baseUrl || ''; $('f-key').value = apiKey;
-  $('f-remember').checked = !!settings.remember; $('f-ground').checked = settings.ground !== false; $('f-model-manual').value = settings.model || '';
+  $('f-remember').checked = !!settings.remember; $('f-ground').checked = settings.ground !== false; $('f-model-manual').value = settings.model || ''; $('f-chat-model').value = settings.chatModel || '';
   $('f-base-wrap').hidden = settings.provider !== 'openai'; $('f-ground-wrap').hidden = settings.provider !== 'anthropic';
   note('setup-msg', '');
 }
 function readSetup() {
   settings.provider = $('f-provider').value; settings.baseUrl = $('f-base').value.trim(); apiKey = $('f-key').value.trim();
   settings.remember = $('f-remember').checked; settings.key = settings.remember ? apiKey : ''; settings.ground = $('f-ground').checked;
-  settings.model = $('f-model-manual').value.trim() || $('f-model').value; saveSettings();
+  settings.model = $('f-model-manual').value.trim() || $('f-model').value; settings.chatModel = $('f-chat-model').value.trim(); if (settings.chatModel === settings.model) settings.chatModel = ''; saveSettings();
 }
 function runGate() {
   readSetup();
   if (!apiKey) return note('setup-msg', 'Enter an API key.', 'bad');
   if (!settings.model) return note('setup-msg', 'Choose a model, or type a model ID.', 'bad');
   if (settings.provider === 'openai' && !/^https:\/\//.test(settings.baseUrl)) return note('setup-msg', 'Enter an https base URL.', 'bad');
+  // The model already passed the check. Save the other settings and do not run the 16 questions again.
+  var g0 = settings.gate;
+  if (g0 && g0.model === settings.model && g0.provider === settings.provider && g0.score >= CONFIG.gatePass) { renderHome(); show('home'); prefetch(); return; }
   var btn = $('btn-gate'); btn.disabled = true; btn.textContent = 'Testing…';
   note('setup-msg', 'Asking ' + settings.model + ' the 16 hand-checked questions. It must get ' + CONFIG.gatePass + ' right before it may write yours.');
   var qs = shuffle(GOLDEN.slice()).map(function (q) { var view = shuffle(q.opts.map(function (_, i) { return i; })); return { stem: q.stem, pick: q.pick || 1, opts: view.map(function (i) { return q.opts[i]; }), ok: q.ok.map(function (i) { return view.indexOf(i); }) }; });
@@ -1110,7 +1117,7 @@ function renderHome() {
     return '<li class="dom"><details data-d="' + esc(String(d.id)) + '"' + (domOpen[d.id] ? ' open' : '') + '><summary class="lane"><span class="lane-n">' + esc(d.name) + ' <span class="lane-w">' + d.w + '% of exam · ' + done.length + '/' + ss.length + ' skills</span></span><span class="lane-w">' + (done.length ? Math.round(m * 100) : '–') + '</span><span class="lane-bar"><i class="m" style="width:' + (m * 100).toFixed(0) + '%"></i></span></summary><div class="dom-skills">' + rows + '</div></details></li>';
   }).join('');
   var u = kvGet('usage', { calls: 0, inTok: 0, outTok: 0 }), g = settings.gate || {};
-  $('home-usage').textContent = 'Model ' + settings.model + (g.score ? ' passed the check with ' + g.score + ' of 16' : '') + '. ' + u.calls + ' calls, ' + (u.inTok + u.outTok).toLocaleString() + ' tokens so far' + (u.cacheRead ? ', ' + u.cacheRead.toLocaleString() + ' of them read from cache' : '') + (u.fetches ? ', ' + u.fetches + ' pages fetched' : '') + '. ' +
+  $('home-usage').textContent = 'Model ' + settings.model + (g.score ? ' passed the check with ' + g.score + ' of 16' : '') + '. ' + (settings.chatModel ? 'Chat model ' + settings.chatModel + ', not checked. ' : '') + u.calls + ' calls, ' + (u.inTok + u.outTok).toLocaleString() + ' tokens so far' + (u.cacheRead ? ', ' + u.cacheRead.toLocaleString() + ' of them read from cache' : '') + (u.fetches ? ', ' + u.fetches + ' pages fetched' : '') + '. ' +
     (settings.ground && settings.provider === 'anthropic' && kvGet('groundNote', '') ? 'Grounding is off because the provider refused the fetch tool: ' + kvGet('groundNote', '') + ' ' : '') +
     kvGet('dropped', 0) + ' draft questions rejected by the second pass. ' + st.guesses + ' guesses and ' + st.assisted + ' assisted answers on record. Mastery runs 0 to 100 and changes when you finish a group. A dash means no finished group yet.';
 }
@@ -1225,6 +1232,7 @@ $('btn-models').addEventListener('click', function () {
   var b = this; b.disabled = true; note('setup-msg', 'Loading models…');
   listModels().then(function (ids) {
     $('f-model').innerHTML = '<option value="">Choose a model</option>' + ids.map(function (id) { return '<option>' + esc(id) + '</option>'; }).join('');
+    $('chat-models').innerHTML = ids.map(function (id) { return '<option value="' + esc(id) + '"></option>'; }).join('');
     note('setup-msg', ids.length ? ids.length + ' models available. Choose one.' : 'The provider returned no models. Type a model ID below.', ids.length ? '' : 'bad');
   }).catch(function (e) { note('setup-msg', e.message + ' You can still type a model ID below.', 'bad'); }).then(function () { b.disabled = false; });
 });

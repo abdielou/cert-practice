@@ -11,12 +11,12 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
 const page = await ctx.newPage();
 const errors = []; page.on('pageerror', e => errors.push(String(e)));
-await ctx.addInitScript(() => localStorage.setItem('exam-coach.settings.v1', JSON.stringify({ v: 1, provider: 'anthropic', baseUrl: '', model: 'mock', remember: true, key: 'mock', ground: false, gate: { model: 'mock', provider: 'anthropic', score: 16 }, size: 'm' })));
+await ctx.addInitScript(() => localStorage.setItem('exam-coach.settings.v1', JSON.stringify({ v: 1, provider: 'anthropic', baseUrl: '', model: 'mock', chatModel: 'mock-chat', remember: true, key: 'mock', ground: false, gate: { model: 'mock', provider: 'anthropic', score: 16 }, size: 'm' })));
 await ctx.route(/fonts\./, r => r.abort());
 await ctx.route('http://app.test/', r => r.fulfill({ contentType: 'text/html', body: html }));
 const reply = t => ({ content: [{ type: 'text', text: t }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } });
 await ctx.route('https://api.anthropic.com/**', async r => {
-  const b = JSON.parse(r.request().postData()); const task = (b.system[0].text.match(/TASK: (\w+)/) || [])[1]; if (task === 'discuss') res.discussSystem = (b.system[0].text.match(/The learner chose: [^.]*\./) || [''])[0];
+  const b = JSON.parse(r.request().postData()); const task = (b.system[0].text.match(/TASK: (\w+)/) || [])[1]; (res.models = res.models || {})[task] = b.model; if (task === 'discuss') res.discussSystem = (b.system[0].text.match(/The learner chose: [^.]*\./) || [''])[0];
   let t = 'A fixed workflow means that code controls the order of the steps. I cannot say which option is right, but I can define a term for you.';
   if (task === 'generate') t = JSON.stringify({ items: [0, 1, 2, 3].map(i => ({ stem: `An insurer's claims intake always runs the same five steps in a fixed order: extract fields, validate against policy, score, route, log. Auditors require identical step order on every claim (${i}). Which architecture fits best?`, opts: ['RIGHT Application code that runs the five steps in order and calls Claude only inside steps.', 'An agent loop with `max_turns` set to five.', 'An orchestrator agent that spawns one subagent per step.', 'A single agent loop given all five tools.'], ok: [0], pick: 1, why: 'Code owns a fixed path.', source: 'https://platform.claude.com/docs/en/agent-sdk/agent-loop' })) });
   if (task === 'solve') t = JSON.stringify({ answers: b.messages[0].content.split('\n\n').map(q => ({ choose: [q.split('\n').slice(1).findIndex(l => /^\d\) RIGHT/.test(l))], sound: true, problem: '' })) });
