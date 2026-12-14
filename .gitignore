@@ -2,3 +2,4 @@
 node_modules/
 test-results/
 test/live-log.jsonl
+test/mock-backup.json
